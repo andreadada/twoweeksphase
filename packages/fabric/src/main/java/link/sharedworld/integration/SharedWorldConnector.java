@@ -1,0 +1,62 @@
+package link.sharedworld.integration;
+
+import link.sharedworld.SharedWorldClient;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Objects;
+import java.util.function.Consumer;
+
+public final class SharedWorldConnector {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SharedWorldConnector.class);
+
+    private SharedWorldConnector() {
+    }
+
+    public static void connect(Screen parent, String target, String worldId, String worldName, long runtimeEpoch, Consumer<Throwable> failureHandler) {
+        Objects.requireNonNull(failureHandler, "failureHandler");
+        Minecraft minecraft = Minecraft.getInstance();
+        connect(parent, target, worldId, worldName, runtimeEpoch, minecraft, link.sharedworld.versioned.ConnectCompat::startConnecting, (currentParent, error) -> failureHandler.accept(error));
+    }
+
+    static void connect(
+            Screen parent,
+            String target,
+            String worldId,
+            String worldName,
+            long runtimeEpoch,
+            Minecraft minecraft,
+            ConnectStarter connectStarter,
+            ConnectFailureHandler connectFailureHandler
+    ) {
+        boolean tracked = false;
+        try {
+            String address = JoinTargetValidation.requireValid(target);
+            if (worldId != null) {
+                SharedWorldClient.playSessionTracker().beginGuestConnect(worldId, worldName, address, runtimeEpoch);
+                tracked = true;
+            }
+            LOGGER.info("SharedWorld connecting to published target {} (epoch={})", address, runtimeEpoch);
+            connectStarter.start(parent, minecraft, address, worldId, worldName);
+        } catch (RuntimeException exception) {
+            LOGGER.error("Failed to open the Minecraft connect screen for SharedWorld target {}", target, exception);
+            if (tracked) {
+                SharedWorldClient.playSessionTracker().clear();
+            }
+            connectFailureHandler.onFailure(parent, exception);
+        }
+    }
+
+    @FunctionalInterface
+    interface ConnectStarter {
+        void start(Screen parent, Minecraft minecraft, String target, String worldId, String worldName);
+    }
+
+    @FunctionalInterface
+    interface ConnectFailureHandler {
+        void onFailure(Screen parent, Throwable error);
+    }
+}

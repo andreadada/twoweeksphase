@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "twoweeksphase",
+  "version": "${version}",
+  "name": "Two Weeks Phase",
+  "description": "Self-hosted, friend-hosted Minecraft worlds.",
+  "authors": [
+    "Bolido"
+  ],
+  "license": "MIT",
+  "icon": "share_world_pixel_art.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "link.sharedworld.fabric.SharedWorldFabricClient"
+    ]
+  },
+  "mixins": [
+    "sharedworld.mixins.json",
+    "sharedworld-versioned.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.18.2",
+    "minecraft": "${minecraftRange}",
+    "java": ">=${javaVersion}",
+    "fabric-api": "*"
+  },
+  "recommends": {
+    "e4mc": ">=6.0.6 <7.0.0"
+  }
+}

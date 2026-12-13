@@ -1,0 +1,277 @@
+plugins {
+    id "net.neoforged.moddev.legacyforge" version "${moddev_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+// Bucket selection mirrors the classic & neoforge projects.
+def bucketConfig = new groovy.json.JsonSlurper().parse(file("../buckets.json"))
+def mcBuckets = bucketConfig.buckets.findAll { it.project == "classic" && it.forge != null }.collectEntries {
+    [(it.name): it]
+}
+def mcBucketName = providers.gradleProperty("sharedworldMcBucket").getOrElse(bucketConfig.defaults.forge ?: "1.20.1")
+def mcBucket = mcBuckets[mcBucketName]
+if (mcBucket == null) {
+    throw new GradleException("Unknown Forge sharedworldMcBucket '${mcBucketName}'. Known buckets: ${mcBuckets.keySet()}")
+}
+def bucketJavaRelease = (mcBucket.javaRelease ?: 17) as int
+def bucketMixinCompatibilityLevel = bucketJavaRelease >= 21 ? "JAVA_21" : "JAVA_17"
+
+// Fabric's semver range ("[>=]a[ <b]") to a maven range ("[a,b)"); the
+// buckets only ever use the >=lo <hi shape.
+static String mavenRange(String fabricRange) {
+    def m = fabricRange =~ /^>=([\w.\-]+)\s*(?:<([\w.\-]+))?$/
+    if (!m.matches()) {
+        throw new GradleException("Unsupported minecraftRange shape: ${fabricRange}")
+    }
+    return m.group(2) != null ? "[${m.group(1)},${m.group(2)})" : "[${m.group(1)},)"
+}
+def minecraftMavenRange = mavenRange(mcBucket.minecraftRange as String)
+
+// The shared tree, minus Fabric-only classes and Fabric-specific backdrop compat.
+def prepareSharedSources = tasks.register("prepareSharedSources", Sync) {
+    from("../src/main/java") {
+        exclude "link/sharedworld/fabric/**"
+        exclude "link/sharedworld/platform/FabricPlatform.java"
+    }
+    from("../src/versioned/${mcBucketName}/java") {
+        exclude "link/sharedworld/versioned/ScreenBackdropCompat.java"
+    }
+    (mcBucket.sharedVersionedDirs ?: []).each { group ->
+        from "../src/versioned/common/${group}/java"
+    }
+    into layout.buildDirectory.dir("generated/sharedMain")
+}
+
+// Dev-mod tree (local runs only, never shipped): the shared dev helper minus
+// its Fabric entrypoint, plus the Forge shim; mirrors the neoforge project.
+def prepareSharedDevHelperSources = tasks.register("prepareSharedDevHelperSources", Sync) {
+    from("../src/devhelper/java") {
+        exclude "link/sharedworld/devhelper/DevHelperClient.java"
+    }
+    from "../src/devhelperVersioned/${mcBucketName}/java"
+    into layout.buildDirectory.dir("generated/sharedDevHelper")
+}
+
+// The e2e driver, minus its Fabric entrypoint, the 1.21.9+ E2eVersionCompat
+// (../src/devhelperE2eVersioned/<bucket> has the bucket's copy) and promo capture (the shared
+// no-promo stand-in replaces PromoOps; the frame recorder and its mixin stay out).
+def prepareSharedDevE2eSources = tasks.register("prepareSharedDevE2eSources", Sync) {
+    from("../src/devhelperE2e/java") {
+        exclude "link/sharedworld/devhelper/e2e/SharedWorldE2eDriverFabric.java"
+        exclude "link/sharedworld/devhelper/e2e/E2eVersionCompat.java"
+        exclude "link/sharedworld/devhelper/e2e/PromoOps.java"
+        exclude "link/sharedworld/devhelper/e2e/FrameRecorder.java"
+        exclude "link/sharedworld/devhelper/e2e/mixin/**"
+    }
+    into layout.buildDirectory.dir("generated/sharedDevE2e")
+}
+
+sourceSets {
+    main {
+        java.srcDirs = [prepareSharedSources, "src/main/java"]
+        resources.srcDirs = ["src/main/resources", "../src/versioned/${mcBucketName}/resources"]
+    }
+    test {
+        java.srcDirs = ["../src/test/java", "../src/versionedTest/${mcBucketName}/java"] \
+                + (mcBucket.sharedVersionedTestDirs ?: []).collect { "../src/versionedTest/common/${it}/java" }
+        resources.srcDirs = ["../src/test/resources"]
+    }
+    devHelper {
+        java.srcDirs = [prepareSharedDevHelperSources, "src/devhelper-forge/java"]
+        resources.srcDirs = ["src/devhelper-forge/resources", "../src/devhelper/resources"]
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+    devHelperE2e {
+        java.srcDirs = [prepareSharedDevE2eSources, "../src/devhelperE2eNoPromo/java",
+                        "../src/devhelperE2eVersioned/${mcBucketName}/java", "src/devhelperE2e-forge/java"]
+        resources.srcDirs = ["src/devhelperE2e-forge/resources"]
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output + sourceSets.devHelper.output
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+}
+
+tasks.named("processDevHelperE2eResources").configure {
+    inputs.property "version", project.version
+    filesMatching("META-INF/mods.toml") {
+        expand "version": inputs.properties.version
+    }
+}
+
+tasks.named("processDevHelperResources").configure {
+    inputs.property "version", project.version
+    inputs.property "mixinCompatibilityLevel", bucketMixinCompatibilityLevel
+    inputs.property "mixinMinVersion", "0.8"
+    // The Fabric metadata rides along in the shared resources dir; this jar's
+    // identity is its mods.toml.
+    exclude "fabric.mod.json"
+    filesMatching("META-INF/mods.toml") {
+        expand "version": inputs.properties.version
+    }
+    filesMatching("sharedworld-dev-helper.mixins.json") {
+        expand "mixinCompatibilityLevel": inputs.properties.mixinCompatibilityLevel
+        // Forge's Mixin logs an error for configs without minVersion.
+        filter { line -> line.contains('"required": true') ? "  \"required\": true,\n  \"minVersion\": \"${inputs.properties.mixinMinVersion}\"," : line }
+    }
+}
+
+processResources {
+    from("../src/main/resources") {
+        exclude "fabric.mod.json"
+    }
+    inputs.property "version", project.version
+    inputs.property "minecraftRange", minecraftMavenRange
+    inputs.property "forgeRange", mcBucket.forge.range
+    inputs.property "mixinCompatibilityLevel", bucketMixinCompatibilityLevel
+
+    filesMatching("META-INF/mods.toml") {
+        expand "version": inputs.properties.version,
+                "minecraftRange": inputs.properties.minecraftRange,
+                "forgeRange": inputs.properties.forgeRange
+    }
+    filesMatching("sharedworld.mixins.json") {
+        expand "mixinCompatibilityLevel": inputs.properties.mixinCompatibilityLevel
+        filter { line ->
+            if (line.contains('"required": true')) {
+                return '  "required": true,\n  "minVersion": "0.8",\n  "refmap": "sharedworld.refmap.json",'
+            }
+            return line
+        }
+    }
+    filesMatching("sharedworld-versioned.mixins.json") {
+        filter { line ->
+            if (line.contains('"compatibilityLevel":')) {
+                return "  \"compatibilityLevel\": \"${inputs.properties.mixinCompatibilityLevel}\","
+            }
+            if (line.contains('"required": true')) {
+                return '  "required": true,\n  "minVersion": "0.8",\n  "refmap": "sharedworld.refmap.json",'
+            }
+            return line
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+def e2eBackendUrl = providers.gradleProperty("sharedworldE2eBackendUrl").getOrElse("http://127.0.0.1:8787")
+def e2eDevAuthSecret = providers.gradleProperty("sharedworldDevAuthSecret").orNull
+def e2eRoleOverride = providers.gradleProperty("sharedworldE2eRole").orNull
+def e2eSystemProperties = [
+        "sharedworld.dev.autosaveIntervalMs": providers.gradleProperty("sharedworldE2eAutosaveIntervalMs").orNull,
+        "sharedworld.dev.superpackShardMaxBytes": providers.gradleProperty("sharedworldE2eSuperpackShardMaxBytes").orNull,
+        "sharedworld.e2e.markerFile": providers.gradleProperty("sharedworldE2eMarkerFile").orNull,
+        "sharedworld.e2e.commandFile": providers.gradleProperty("sharedworldE2eCommandFile").orNull,
+        "sharedworld.e2e.worldName": providers.gradleProperty("sharedworldE2eWorldName").orNull,
+        "sharedworld.e2e.scenario": providers.gradleProperty("sharedworldE2eScenario").orNull,
+        "sharedworld.e2e.customJoinPort": providers.gradleProperty("sharedworldE2eCustomJoinPort").orNull,
+]
+
+// Arguments every e2e run shares; both roles may run the integrated server
+// (a guest re-hosts after a handoff), hence the loopback login bypass on both.
+def e2eRunArgs = { run, String role, String playerName, String playerUuid ->
+    run.systemProperty "sharedworld.backendUrl", e2eBackendUrl
+    run.systemProperty "sharedworld.devPlayerName", playerName
+    run.systemProperty "sharedworld.devPlayerUuid", playerUuid
+    if (e2eDevAuthSecret != null) {
+        run.systemProperty "sharedworld.devAuthSecret", e2eDevAuthSecret
+    }
+    run.systemProperty "sharedworld.e2e.role", role
+    run.systemProperty "sharedworld.e2e.insecureLoopback", "true"
+    e2eSystemProperties.each { key, value ->
+        if (value != null) {
+            run.systemProperty key, value
+        }
+    }
+    run.programArguments.addAll("--username=${playerName}", "--uuid=${playerUuid}")
+}
+
+legacyForge {
+    version = "${mcBucketName}-${mcBucket.forge.version}"
+
+    runs {
+        client {
+            client()
+        }
+        e2eHost {
+            client()
+            gameDirectory = file("run-e2e-host")
+            e2eRunArgs(delegate, e2eRoleOverride ?: "host", "HostA", "11111111-1111-1111-1111-111111111111")
+        }
+        e2eGuest {
+            client()
+            gameDirectory = file("run-e2e-guest")
+            e2eRunArgs(delegate, "guest", "GuestB", "22222222-2222-2222-2222-222222222222")
+        }
+    }
+
+    mods {
+        twoweeksphase {
+            sourceSet sourceSets.main
+        }
+        sharedworld_dev_helper {
+            sourceSet sourceSets.devHelper
+        }
+        sharedworld_dev_e2e {
+            sourceSet sourceSets.devHelperE2e
+        }
+    }
+
+    addModdingDependenciesTo sourceSets.test
+    addModdingDependenciesTo sourceSets.devHelper
+    addModdingDependenciesTo sourceSets.devHelperE2e
+}
+
+// ModDevGradle wires the Mixin annotation processor for Searge names, writes the
+// refmap and reobfuscates @Shadow members; `config` covers dev runs (which is
+// also how the dev helper's mixins load: Forge 1.20.1 has no mods.toml mixin list).
+mixin {
+    add sourceSets.main, "sharedworld.refmap.json"
+    config "sharedworld.mixins.json"
+    config "sharedworld-versioned.mixins.json"
+    config "sharedworld-dev-helper.mixins.json"
+}
+
+dependencies {
+    annotationProcessor "org.spongepowered:mixin:0.8.5:processor"
+    compileOnly "org.jspecify:jspecify:1.0.0"
+    testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = bucketJavaRelease
+    it.options.encoding = "UTF-8"
+}
+
+tasks.named("jar").configure {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    archiveVersion = "${project.mod_version}+mc${mcBucketName}-forge"
+    // Forge 1.20.1 discovers mixin configs through the manifest only.
+    manifest {
+        attributes("MixinConfigs": "sharedworld.mixins.json,sharedworld-versioned.mixins.json")
+    }
+}
+
+tasks.named("test").configure {
+    useJUnitPlatform {
+        excludeTags "integration"
+    }
+    testLogging { exceptionFormat = 'full' }
+    def testTmpDir = layout.buildDirectory.dir("test-tmpdir").get().asFile
+    doFirst { testTmpDir.mkdirs() }
+    systemProperty "java.io.tmpdir", testTmpDir.absolutePath
+    systemProperty "sharedworld.test.hugeDelta", System.getProperty("sharedworld.test.hugeDelta", "false")
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion(bucketJavaRelease)
+    targetCompatibility = JavaVersion.toVersion(bucketJavaRelease)
+}

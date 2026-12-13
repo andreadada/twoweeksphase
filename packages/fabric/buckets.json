@@ -1,0 +1,263 @@
+{
+  "//": "Single source of truth for the version-bucket matrix. Consumed by build.gradle (classic), modern/build.gradle, neoforge/build.gradle, and scripts/verify/buckets.ts in the workspace repo. Adding a bucket means editing THIS file plus creating src/versioned/<name>/.",
+  "defaults": {
+    "classic": "1.21.11",
+    "modern": "26.1",
+    "forge": "1.20.1"
+  },
+  "testedE4mc": {
+    "classic": "6.2.3",
+    "modern": "6.2.3-fabric-modern",
+    "neoforge": "6.2.3-neoforge",
+    "forge": "6.2.3-forge"
+  },
+  "buckets": [
+    {
+      "name": "1.21.11",
+      "project": "classic",
+      "minecraftVersion": "1.21.11",
+      "fabricApiVersion": "0.141.3+1.21.11",
+      "minecraftRange": ">=1.21.11 <1.22",
+      "claimedVersions": [
+        "1.21.11"
+      ],
+      "sharedVersionedDirs": [
+        "1.20.1-to-1.21.11",
+        "1.20.1-to-26.1",
+        "1.20.1-to-26.2",
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "1.21.6-to-1.21.11",
+        "1.21.6-to-26.1",
+        "1.21.9-plus",
+        "1.21.9-to-1.21.11",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "all"
+      ],
+      "neoforge": {
+        "version": "21.11.45",
+        "range": "[21.11.0,21.12)"
+      }
+    },
+    {
+      "name": "1.21.9",
+      "project": "classic",
+      "minecraftVersion": "1.21.9",
+      "fabricApiVersion": "0.134.1+1.21.9",
+      "minecraftRange": ">=1.21.9 <1.21.11",
+      "claimedVersions": [
+        "1.21.9",
+        "1.21.10"
+      ],
+      "sharedVersionedDirs": [
+        "1.20.1-to-1.21.11",
+        "1.20.1-to-1.21.9",
+        "1.20.1-to-26.1",
+        "1.20.1-to-26.2",
+        "1.21.1-plus",
+        "1.21.6-plus",
+        "1.21.6-to-1.21.11",
+        "1.21.6-to-1.21.9",
+        "1.21.6-to-26.1",
+        "1.21.9-plus",
+        "1.21.9-to-1.21.11",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.20.1-to-1.21.9",
+        "1.21.1-plus",
+        "1.21.6-plus",
+        "all"
+      ],
+      "neoforge": {
+        "version": "21.9.16-beta",
+        "range": "[21.9.0-beta,21.10)"
+      }
+    },
+    {
+      "name": "1.21.6",
+      "project": "classic",
+      "minecraftVersion": "1.21.6",
+      "fabricApiVersion": "0.128.2+1.21.6",
+      "minecraftRange": ">=1.21.6 <1.21.9",
+      "claimedVersions": [
+        "1.21.6",
+        "1.21.7",
+        "1.21.8"
+      ],
+      "sharedVersionedDirs": [
+        "1.20.1-to-1.21.11",
+        "1.20.1-to-1.21.6",
+        "1.20.1-to-1.21.9",
+        "1.20.1-to-26.1",
+        "1.20.1-to-26.2",
+        "1.21.1-plus",
+        "1.21.6-plus",
+        "1.21.6-to-1.21.11",
+        "1.21.6-to-1.21.9",
+        "1.21.6-to-26.1",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.20.1-to-1.21.9",
+        "1.21.1-plus",
+        "1.21.6-plus",
+        "all"
+      ],
+      "neoforge": {
+        "version": "21.6.20-beta",
+        "range": "[21.6.0-beta,21.7)"
+      }
+    },
+    {
+      "name": "1.21.1",
+      "project": "classic",
+      "minecraftVersion": "1.21",
+      "fabricApiVersion": "0.102.0+1.21",
+      "minecraftRange": ">=1.21 <1.21.2",
+      "claimedVersions": [
+        "1.21",
+        "1.21.1"
+      ],
+      "sharedVersionedDirs": [
+        "1.20.1-to-1.21.1",
+        "1.20.1-to-1.21.11",
+        "1.20.1-to-1.21.6",
+        "1.20.1-to-1.21.9",
+        "1.20.1-to-26.1",
+        "1.20.1-to-26.2",
+        "1.21.1-plus",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.20.1-to-1.21.1",
+        "1.20.1-to-1.21.9",
+        "1.21.1-plus",
+        "all"
+      ],
+      "neoforge": {
+        "version": "21.1.248",
+        "range": "[21.1.0,21.2)"
+      }
+    },
+    {
+      "name": "1.20.1",
+      "project": "classic",
+      "minecraftVersion": "1.20",
+      "fabricApiVersion": "0.92.11+1.20.1",
+      "minecraftRange": ">=1.20 <1.20.2",
+      "claimedVersions": [
+        "1.20",
+        "1.20.1"
+      ],
+      "javaRelease": 17,
+      "sharedVersionedDirs": [
+        "1.20.1-to-1.21.1",
+        "1.20.1-to-1.21.11",
+        "1.20.1-to-1.21.6",
+        "1.20.1-to-1.21.9",
+        "1.20.1-to-26.1",
+        "1.20.1-to-26.2",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.20.1-to-1.21.1",
+        "1.20.1-to-1.21.9",
+        "all"
+      ],
+      "forge": {
+        "version": "47.3.0",
+        "range": "[47.1.0,48)"
+      }
+    },
+    {
+      "name": "26.1",
+      "project": "modern",
+      "minecraftVersion": "26.1.2",
+      "fabricApiVersion": "0.151.0+26.1.2",
+      "minecraftRange": ">=26.1 <26.2",
+      "claimedVersions": [
+        "26.1",
+        "26.1.1",
+        "26.1.2"
+      ],
+      "javaRelease": 25,
+      "sharedVersionedDirs": [
+        "1.20.1-to-26.1",
+        "1.20.1-to-26.2",
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "1.21.6-to-26.1",
+        "1.21.9-plus",
+        "26.1-plus",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "all"
+      ]
+    },
+    {
+      "name": "26.2",
+      "project": "modern",
+      "minecraftVersion": "26.2",
+      "fabricApiVersion": "0.156.0+26.2",
+      "minecraftRange": ">=26.2 <26.3",
+      "claimedVersions": [
+        "26.2"
+      ],
+      "javaRelease": 25,
+      "sharedVersionedDirs": [
+        "1.20.1-to-26.2",
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "1.21.9-plus",
+        "26.1-plus",
+        "26.2-plus",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "all"
+      ]
+    },
+    {
+      "name": "26.3",
+      "project": "modern",
+      "minecraftVersion": "26.3",
+      "fabricApiVersion": "0.165.0+26.3",
+      "minecraftRange": ">=26.3 <27",
+      "claimedVersions": [
+        "26.3"
+      ],
+      "javaRelease": 25,
+      "sharedVersionedDirs": [
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "1.21.9-plus",
+        "26.1-plus",
+        "26.2-plus",
+        "all"
+      ],
+      "sharedVersionedTestDirs": [
+        "1.21.1-plus",
+        "1.21.11-plus",
+        "1.21.6-plus",
+        "all"
+      ]
+    }
+  ]
+}

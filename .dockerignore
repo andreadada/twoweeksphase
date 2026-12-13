@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!deploy/
+!deploy/coolify/
+!deploy/coolify/entrypoint.sh
+!packages/
+!packages/server/
+!packages/server/**
+packages/server/target
+packages/server/.dev.toml
+!packages/backend/
+!packages/backend/migrations/
+!packages/backend/migrations/**
+!packages/backend/src/
+!packages/backend/src/schema.sql

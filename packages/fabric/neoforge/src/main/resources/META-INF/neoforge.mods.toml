@@ -1,0 +1,43 @@
+modLoader = "javafml"
+loaderVersion = "*"
+license = "MIT"
+issueTrackerURL = "https://github.com/andreadada/twoweeksphase"
+
+[[mods]]
+modId = "twoweeksphase"
+version = "${version}"
+displayName = "Two Weeks Phase"
+logoFile = "share_world_pixel_art.png"
+authors = "Bolido"
+description = '''
+Self-hosted, friend-hosted Minecraft worlds.
+'''
+
+[[mixins]]
+config = "sharedworld.mixins.json"
+
+[[mixins]]
+config = "sharedworld-versioned.mixins.json"
+
+[[dependencies.twoweeksphase]]
+modId = "neoforge"
+type = "required"
+versionRange = "${neoforgeRange}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.twoweeksphase]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraftRange}"
+ordering = "NONE"
+side = "CLIENT"
+
+# e4mc is optional since 0.5.0: hosting can use a custom join address instead,
+# and joining never needs it (mirrors the Fabric depends -> recommends move).
+[[dependencies.twoweeksphase]]
+modId = "e4mc"
+type = "optional"
+versionRange = "[6.0.6,7.0)"
+ordering = "NONE"
+side = "CLIENT"

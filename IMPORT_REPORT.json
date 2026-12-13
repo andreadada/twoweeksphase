@@ -1,0 +1,13 @@
+{
+  "source": "https://github.com/andreadada/sharedworld-p2p",
+  "commit": "07cceddb4aad456e97c886741832ca262fa6e47d",
+  "copied_files": 648,
+  "external_storage_runtime": "disabled in production",
+  "remaining": [
+    "remove legacy provider implementations and tests",
+    "rename wire provider value",
+    "full loader tests",
+    "managed overlay integration",
+    "real two-client handoff"
+  ]
+}

@@ -1,0 +1,359 @@
+plugins {
+    id "net.fabricmc.fabric-loom" version "${loom_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+// Buckets for the unobfuscated Minecraft generation; same idea as the classic project,
+// but built without mappings or remapping. Select with -PsharedworldMcBucket=,
+// defaulting per buckets.json; the single source of truth shared with the classic
+// project and the workspace verify scripts.
+def bucketConfig = new groovy.json.JsonSlurper().parse(file("../buckets.json"))
+def mcBuckets = bucketConfig.buckets.findAll { it.project == "modern" }.collectEntries {
+    [(it.name): it]
+}
+def mcBucketName = providers.gradleProperty("sharedworldMcBucket").getOrElse(bucketConfig.defaults.modern)
+def mcBucket = mcBuckets[mcBucketName]
+if (mcBucket == null) {
+    throw new GradleException("Unknown sharedworldMcBucket '${mcBucketName}'. Known buckets: ${mcBuckets.keySet()}")
+}
+
+// Compatibility probing, mirroring the classic project: override the bucket's
+// Minecraft/fabric-api pair (e.g. to materialize another 26.1.x jar for the
+// mixin-target audit) without touching the bucket map:
+//   ./gradlew help -PsharedworldProbeMinecraft=26.1.1
+def probeMinecraft = providers.gradleProperty("sharedworldProbeMinecraft")
+def probeFabricApi = providers.gradleProperty("sharedworldProbeFabricApi")
+if (probeMinecraft.isPresent()) {
+    mcBucket = new LinkedHashMap(mcBucket)
+    mcBucket.minecraftVersion = probeMinecraft.get()
+    mcBucket.fabricApiVersion = probeFabricApi.getOrElse(mcBucket.fabricApiVersion)
+}
+def fakeRunLocalBackendUrl = "http://127.0.0.1:8787"
+def fakeRunDevAuthSecretProvider = providers.gradleProperty("sharedworldDevAuthSecret")
+        .orElse(providers.environmentVariable("SHAREDWORLD_DEV_AUTH_SECRET"))
+def fakeRunDevAuthSecret = fakeRunDevAuthSecretProvider.orNull
+def localModsDir = file("local/mods")
+// Two-player e2e (scripts/e2e/two-client-e2e.ts --modern=<bucket>), same
+// properties as the classic project's e2e runs.
+def e2eBackendUrl = providers.gradleProperty("sharedworldE2eBackendUrl").getOrElse(fakeRunLocalBackendUrl)
+def e2eMarkerFile = providers.gradleProperty("sharedworldE2eMarkerFile").orNull
+def e2eCommandFile = providers.gradleProperty("sharedworldE2eCommandFile").orNull
+def e2eWorldName = providers.gradleProperty("sharedworldE2eWorldName").orNull
+def e2eScenario = providers.gradleProperty("sharedworldE2eScenario").orNull
+def e2ePlayerName = providers.gradleProperty("sharedworldE2ePlayerName").orNull
+def e2eRoleOverride = providers.gradleProperty("sharedworldE2eRole").orNull
+def e2eCustomJoinPort = providers.gradleProperty("sharedworldE2eCustomJoinPort").orNull
+def e2eAutosaveIntervalMs = providers.gradleProperty("sharedworldE2eAutosaveIntervalMs").orNull
+def e2eSuperpackShardMaxBytes = providers.gradleProperty("sharedworldE2eSuperpackShardMaxBytes").orNull
+
+// The 26.1 generation renamed the GUI render layer wholesale ("render" became a
+// state-extraction pass) but kept every shape SharedWorld uses. Rather than fork the GUI
+// sources, the shared tree is copied at build time with these systematic renames applied.
+// Each rule is a plain rename of the same logical API; anything structural belongs in
+// src/versioned/<bucket>/ instead.
+def modernRenames = [
+        [/\bGuiGraphics\b/, "GuiGraphicsExtractor"],
+        [/\brenderContent\(/, "extractContent("],
+        [/void render\(GuiGraphicsExtractor/, "void extractRenderState(GuiGraphicsExtractor"],
+        [/\.render\(/, ".extractRenderState("],
+        [/renderBackground\(/, "extractBackground("],
+        [/\bDimensionDataStorage\b(?!Accessor)/, "SavedDataStorage"],
+        [/tabNavigationBar\.setWidth\(/, "tabNavigationBar.updateWidth("],
+        [/\.drawString\(/, ".text("],
+        [/\.drawCenteredString\(/, ".centeredText("],
+        [/\.hLine\(/, ".horizontalLine("],
+        [/\.vLine\(/, ".verticalLine("],
+        [/renderMenuBackgroundTexture\(/, "extractMenuBackgroundTexture("],
+        [/renderMenuBackground\(/, "extractMenuBackground("],
+        [/renderPanorama\(/, "extractPanorama("],
+        [/renderBlurredBackground\(/, "extractBlurredBackground("],
+]
+
+def prepareSharedSources = tasks.register("prepareSharedSources", Sync) {
+    inputs.property "modernRenames", modernRenames.collect { it.join(" -> ") }.join("\n")
+    from "../src/main/java"
+    into layout.buildDirectory.dir("generated/sharedMain")
+    filter { String line ->
+        String result = line
+        modernRenames.each { rule -> result = result.replaceAll(rule[0], rule[1]) }
+        result
+    }
+}
+
+// The dev helper (login bypass) also builds per modern bucket so the manual
+// two-client playtest works on 26.x with the fake HostA/GuestB accounts, same
+// as on the classic buckets. Today's dev-helper sources contain no GUI tokens,
+// so the rename filter is a no-op kept for symmetry with the main tree.
+def skipDevHelperRuntime = providers.gradleProperty("sharedworldSkipDevHelperRuntime")
+        .map { it.toBoolean() }.orElse(false)
+
+def devHelperBucketDir = file("../src/devhelperVersioned/${mcBucketName}/java")
+def prepareSharedDevHelperSources = tasks.register("prepareSharedDevHelperSources", Sync) {
+    inputs.property "modernRenames", modernRenames.collect { it.join(" -> ") }.join("\n")
+    from "../src/devhelper/java"
+    // A bucket file at the same path replaces the shared one (26.3 swaps the
+    // GLFW DevHelperWindowPolicy for an SDL version).
+    exclude { element -> !element.directory && new File(devHelperBucketDir, element.relativePath.pathString).isFile() }
+    into layout.buildDirectory.dir("generated/sharedDevHelper")
+    filter { String line ->
+        String result = line
+        modernRenames.each { rule -> result = result.replaceAll(rule[0], rule[1]) }
+        result
+    }
+}
+
+def prepareSharedDevE2eSources = tasks.register("prepareSharedDevE2eSources", Sync) {
+    inputs.property "modernRenames", modernRenames.collect { it.join(" -> ") }.join("\n")
+    from("../src/devhelperE2e/java") {
+        // Promo capture stays on the classic Fabric project: ../src/devhelperE2eNoPromo
+        // supplies a PromoOps stand-in and the frame recorder (and its mixin) is left out.
+        exclude "link/sharedworld/devhelper/e2e/PromoOps.java"
+        exclude "link/sharedworld/devhelper/e2e/FrameRecorder.java"
+        exclude "link/sharedworld/devhelper/e2e/mixin/**"
+    }
+    into layout.buildDirectory.dir("generated/sharedDevE2e")
+    filter { String line ->
+        String result = line
+        modernRenames.each { rule -> result = result.replaceAll(rule[0], rule[1]) }
+        result
+    }
+}
+
+sourceSets {
+    main {
+        java.srcDirs = [prepareSharedSources, "../src/versioned/${mcBucketName}/java"] \
+                + (mcBucket.sharedVersionedDirs ?: []).collect { "../src/versioned/common/${it}/java" }
+        resources.srcDirs = ["../src/main/resources", "../src/versioned/${mcBucketName}/resources"]
+    }
+    test {
+        java.srcDirs = ["../src/test/java", "../src/versionedTest/${mcBucketName}/java"] \
+                + (mcBucket.sharedVersionedTestDirs ?: []).collect { "../src/versionedTest/common/${it}/java" }
+        resources.srcDirs = ["../src/test/resources"]
+    }
+    devHelper {
+        java.srcDirs = [prepareSharedDevHelperSources, "../src/devhelperVersioned/${mcBucketName}/java"]
+        resources.srcDirs = ["../src/devhelper/resources"]
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+    devHelperE2e {
+        java.srcDirs = [prepareSharedDevE2eSources, "../src/devhelperE2eNoPromo/java"]
+        resources.srcDirs = ["../src/devhelperE2e/resources"]
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output + sourceSets.devHelper.output
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+}
+
+def devHelperJarTask = tasks.register("devHelperJar", Jar) {
+    archiveClassifier = "dev-helper"
+    // Per-bucket file name, matching the classic project: a stale jar from
+    // another bucket must never end up in a run's mod set.
+    archiveVersion = "${project.mod_version}+mc${mcBucketName}"
+    from sourceSets.devHelper.output
+}
+
+def devHelperE2eJarTask = tasks.register("devHelperE2eJar", Jar) {
+    archiveClassifier = "dev-e2e"
+    archiveVersion = "${project.mod_version}+mc${mcBucketName}"
+    from sourceSets.devHelperE2e.output
+}
+
+repositories {
+    maven {
+        url = "https://maven.fabricmc.net/"
+    }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcBucket.minecraftVersion}"
+
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${mcBucket.fabricApiVersion}"
+    compileOnly "org.jspecify:jspecify:1.0.0"
+    if (localModsDir.exists()) {
+        runtimeOnly(fileTree(localModsDir).matching {
+            include "*.jar"
+            exclude "fabric-api-*.jar"
+        })
+    }
+    // The loader discovers classpath jars carrying a fabric.mod.json in dev runs
+    // (same mechanism as the local e4mc jar above), so the login bypass mixin is
+    // present when HostA/GuestB connect through e4mc.
+    if (!skipDevHelperRuntime.get()) {
+        runtimeOnly(files(devHelperJarTask))
+        // The e2e driver idles unless a run sets sharedworld.e2e.role.
+        runtimeOnly(files(devHelperE2eJarTask))
+    }
+    testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+// Arguments every e2e run shares; both roles may run the integrated server
+// (a guest re-hosts after a handoff), hence the loopback login bypass on both.
+def e2eRunArgs = { run, String role, String playerName, String playerUuid ->
+    run.vmArgs "-Dsharedworld.backendUrl=${e2eBackendUrl}"
+    run.vmArgs "-Dsharedworld.devPlayerName=${playerName}"
+    run.vmArgs "-Dsharedworld.devPlayerUuid=${playerUuid}"
+    if (fakeRunDevAuthSecret != null) {
+        run.vmArgs "-Dsharedworld.devAuthSecret=${fakeRunDevAuthSecret}"
+    }
+    run.vmArgs "-Dsharedworld.e2e.role=${role}"
+    run.vmArgs "-Dsharedworld.e2e.insecureLoopback=true"
+    [
+            "sharedworld.dev.autosaveIntervalMs": e2eAutosaveIntervalMs,
+            "sharedworld.e2e.markerFile": e2eMarkerFile,
+            "sharedworld.e2e.commandFile": e2eCommandFile,
+            "sharedworld.e2e.worldName": e2eWorldName,
+            "sharedworld.e2e.scenario": e2eScenario,
+            "sharedworld.e2e.customJoinPort": e2eCustomJoinPort,
+    ].each { key, value ->
+        if (value != null) {
+            run.vmArgs "-D${key}=${value}"
+        }
+    }
+    run.programArg "--username=${playerName}"
+    run.programArg "--uuid=${playerUuid}"
+}
+
+loom {
+    mods {
+        twoweeksphase {
+            sourceSet sourceSets.main
+        }
+    }
+    runs {
+        fakeHost {
+            inherit client
+            configName = "SharedWorld ${mcBucketName} Fake Host"
+            runDir = "run-host"
+            def hostName = "HostA"
+            def hostUuid = "11111111-1111-1111-1111-111111111111"
+            vmArgs "-Dsharedworld.backendUrl=${fakeRunLocalBackendUrl}"
+            vmArgs "-Dsharedworld.devPlayerName=${hostName}"
+            vmArgs "-Dsharedworld.devPlayerUuid=${hostUuid}"
+            if (fakeRunDevAuthSecret != null) {
+                vmArgs "-Dsharedworld.devAuthSecret=${fakeRunDevAuthSecret}"
+            }
+            programArg "--username=${hostName}"
+            programArg "--uuid=${hostUuid}"
+        }
+        e2eHost {
+            inherit client
+            configName = "SharedWorld ${mcBucketName} E2E Host"
+            runDir = "run-e2e-host"
+            e2eRunArgs(delegate, e2eRoleOverride ?: "host", e2ePlayerName ?: "HostA", "11111111-1111-1111-1111-111111111111")
+            if (e2eSuperpackShardMaxBytes != null) {
+                vmArgs "-Dsharedworld.dev.superpackShardMaxBytes=${e2eSuperpackShardMaxBytes}"
+            }
+        }
+        e2eGuest {
+            inherit client
+            configName = "SharedWorld ${mcBucketName} E2E Guest"
+            runDir = "run-e2e-guest"
+            e2eRunArgs(delegate, "guest", e2ePlayerName ?: "GuestB", "22222222-2222-2222-2222-222222222222")
+        }
+        fakeGuest {
+            inherit client
+            configName = "SharedWorld ${mcBucketName} Fake Guest"
+            runDir = "run-guest"
+            def guestName = "GuestB"
+            def guestUuid = "22222222-2222-2222-2222-222222222222"
+            vmArgs "-Dsharedworld.backendUrl=${fakeRunLocalBackendUrl}"
+            vmArgs "-Dsharedworld.devPlayerName=${guestName}"
+            vmArgs "-Dsharedworld.devPlayerUuid=${guestUuid}"
+            if (fakeRunDevAuthSecret != null) {
+                vmArgs "-Dsharedworld.devAuthSecret=${fakeRunDevAuthSecret}"
+            }
+            programArg "--username=${guestName}"
+            programArg "--uuid=${guestUuid}"
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name in ["runFakeHost", "runFakeGuest", "runE2eHost", "runE2eGuest"] } && !fakeRunDevAuthSecretProvider.isPresent()) {
+        throw new GradleException(
+                "Fake SharedWorld runs require a dev auth secret. Set DEV_AUTH_SECRET in " +
+                        "packages/backend/.dev.vars and pass it with -PsharedworldDevAuthSecret=..., " +
+                        "or pass -PsharedworldDevAuthSecret=... explicitly."
+        )
+    }
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "minecraftRange", mcBucket.minecraftRange
+    inputs.property "javaVersion", "25"
+
+    filesMatching("fabric.mod.json") {
+        expand "version": inputs.properties.version, "minecraftRange": inputs.properties.minecraftRange, "javaVersion": inputs.properties.javaVersion
+    }
+    // Keep the level the 26.1 jar has always shipped with (mixin treats it as
+    // a minimum; newer class versions are tolerated).
+    filesMatching("sharedworld.mixins.json") {
+        expand "mixinCompatibilityLevel": "JAVA_21"
+    }
+}
+
+tasks.named("processDevHelperResources").configure {
+    inputs.property "version", project.version
+    inputs.property "minecraftRange", mcBucket.minecraftRange
+    inputs.property "javaVersion", "25"
+
+    filesMatching("fabric.mod.json") {
+        expand "version": inputs.properties.version, "minecraftRange": inputs.properties.minecraftRange, "javaVersion": inputs.properties.javaVersion
+    }
+    filesMatching("sharedworld-dev-helper.mixins.json") {
+        expand "mixinCompatibilityLevel": "JAVA_21"
+    }
+}
+
+tasks.named("processDevHelperE2eResources").configure {
+    inputs.property "version", project.version
+    inputs.property "minecraftRange", mcBucket.minecraftRange
+
+    filesMatching("fabric.mod.json") {
+        expand "version": inputs.properties.version, "minecraftRange": inputs.properties.minecraftRange
+    }
+    // The frame recorder mixin is not compiled here (see prepareSharedDevE2eSources).
+    filesMatching("sharedworld-dev-e2e.mixins.json") {
+        filter { String line -> line.contains("\"GameRendererFrameRecorderMixin\"") ? "" : line }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+}
+
+tasks.named("jar").configure {
+    archiveVersion = "${project.mod_version}+mc${mcBucketName}"
+}
+
+tasks.named("test").configure {
+    useJUnitPlatform {
+        excludeTags "integration"
+    }
+    // Private tmpdir per test JVM: the temp-leak tests snapshot
+    // java.io.tmpdir for sharedworld-* entries, and the release gate runs
+    // the classic and modern lanes' test JVMs concurrently; a shared OS
+    // tmpdir makes those snapshots race the other lane's temp churn.
+    def testTmpDir = layout.buildDirectory.dir("test-tmpdir").get().asFile
+    doFirst { testTmpDir.mkdirs() }
+    systemProperty "java.io.tmpdir", testTmpDir.absolutePath
+    // Opt-in >2GiB sparse-file delta test; forwarded from the gradle JVM so
+    // `-Dsharedworld.test.hugeDelta=true` on the command line reaches JUnit.
+    systemProperty "sharedworld.test.hugeDelta", System.getProperty("sharedworld.test.hugeDelta", "false")
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}

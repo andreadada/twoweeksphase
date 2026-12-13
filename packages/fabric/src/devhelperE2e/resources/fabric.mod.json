@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "sharedworld-dev-e2e",
+  "version": "${version}",
+  "name": "SharedWorld Dev E2E Driver",
+  "description": "Local-only automated e2e driver.",
+  "authors": [
+    "pau"
+  ],
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "link.sharedworld.devhelper.e2e.SharedWorldE2eDriverFabric"
+    ]
+  },
+  "mixins": [
+    "sharedworld-dev-e2e.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.18.2",
+    "fabric-api": "*",
+    "minecraft": "${minecraftRange}",
+    "java": ">=21",
+    "sharedworld": "*",
+    "sharedworld-dev-helper": "*"
+  }
+}

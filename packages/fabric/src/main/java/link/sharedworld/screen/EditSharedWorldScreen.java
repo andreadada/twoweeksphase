@@ -1,0 +1,1222 @@
+package link.sharedworld.screen;
+
+import link.sharedworld.SharedWorldClient;
+import link.sharedworld.SharedWorldCustomIconStore.SelectedIcon;
+import link.sharedworld.SharedWorldText;
+import link.sharedworld.api.SharedWorldApiClient;
+import link.sharedworld.api.SharedWorldModels.StorageUsageSummaryDto;
+import link.sharedworld.api.SharedWorldModels.WorldDetailsDto;
+import link.sharedworld.api.SharedWorldModels.WorldMembershipDto;
+import link.sharedworld.api.SharedWorldModels.WorldSnapshotSummaryDto;
+import link.sharedworld.api.SharedWorldModels.WorldSummaryDto;
+import link.sharedworld.sync.ManagedWorldStore;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.tabs.Tab;
+import net.minecraft.client.gui.components.tabs.TabManager;
+import net.minecraft.client.gui.components.tabs.TabNavigationBar;
+import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
+import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
+import net.minecraft.client.gui.screens.FaviconTexture;
+import link.sharedworld.versioned.VersionedScreen;
+import net.minecraft.network.chat.Component;
+
+import static link.sharedworld.screen.EditScreenFormats.blankOr;
+import static link.sharedworld.screen.EditScreenFormats.formatBytes;
+import static link.sharedworld.screen.EditScreenFormats.formatQuota;
+import static link.sharedworld.screen.EditScreenFormats.formatRole;
+import static link.sharedworld.screen.EditScreenFormats.formatStorageAccount;
+import static link.sharedworld.screen.EditScreenFormats.formatStorageProvider;
+import static link.sharedworld.screen.EditScreenFormats.formatTimestamp;
+import static link.sharedworld.screen.EditScreenFormats.formatUsedByWorld;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Function;
+import java.util.Objects;
+import java.util.function.Consumer;
+
+public final class EditSharedWorldScreen extends VersionedScreen {
+    private static final int FOOTER_HEIGHT = 36;
+    private static final int CONTENT_MARGIN = 12;
+    private static final long SUCCESS_STATUS_TTL_MS = 7_000;
+
+    private final SharedWorldScreen parent;
+    private final WorldSummaryDto world;
+    private final ManagedWorldStore worldStore = new ManagedWorldStore();
+    private final EditSharedWorldDataController dataController;
+    private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 0, FOOTER_HEIGHT);
+    private final TabManager tabManager = new TabManager(this::addRenderableWidget, this::removeWidget);
+
+    private static final int TAB_COUNT = 5;
+    private final DetailsTab detailsTab = new DetailsTab();
+    private final SettingsTab settingsTab = new SettingsTab();
+    private final BackupsTab backupsTab = new BackupsTab();
+    private final MembersTab membersTab = new MembersTab();
+    private final StorageTab storageTab = new StorageTab();
+
+    private WorldDetailsDto details;
+    private StorageUsageSummaryDto storageUsage;
+    private List<WorldSnapshotSummaryDto> snapshots = List.of();
+    private List<WorldMembershipDto> memberships = List.of();
+    private WorldSnapshotSummaryDto selectedSnapshot;
+    private WorldMembershipDto selectedMember;
+
+    private FaviconTexture previewTexture;
+    private TabNavigationBar tabNavigationBar;
+    private ScreenRectangle contentArea;
+
+    private EditBox nameBox;
+    private EditBox motdBox;
+    private SnapshotBrowserList snapshotList;
+    private MemberBrowserList memberList;
+    private Button backButton;
+    private Button secondaryButton;
+    private Button replaceWorldButton;
+    private Button selectAllBackupsButton;
+    private Button primaryButton;
+    private final EditWorldSettingsForm settingsForm;
+    private boolean savingSettings;
+
+    private SelectedIcon selectedIcon;
+    private boolean clearCustomIcon;
+    private boolean loading = true;
+    private boolean savingDetails;
+    private boolean actionInFlight;
+    private boolean confirmRestore;
+    private boolean confirmDelete;
+    private boolean confirmKick;
+    private boolean iconHovered;
+    private final SharedWorldStatusBanner statusBanner = new SharedWorldStatusBanner();
+    private Tab lastTab;
+
+    public EditSharedWorldScreen(SharedWorldScreen parent, WorldSummaryDto world) {
+        super(Component.translatable("screen.sharedworld.edit_title"));
+        this.parent = parent;
+        this.world = world;
+        this.dataController = new EditSharedWorldDataController(
+                SharedWorldClient.apiClient(),
+                SharedWorldClient.customIconStore(),
+                SharedWorldClient.ioExecutor(),
+                runnable -> ScreenGuards.runIfCurrent(this, runnable)
+        );
+        this.settingsForm = new EditWorldSettingsForm(this.worldStore, world.id(), this::isOwner, this::updateButtons);
+    }
+
+    @Override
+    protected void init() {
+        this.clearWidgets();
+        this.previewTexture = FaviconTexture.forWorld(this.minecraft.getTextureManager(), "sharedworld/edit-preview/" + this.world.id());
+
+        LinearLayout footer = this.layout.addToFooter(link.sharedworld.versioned.LayoutCompat.horizontalLayout(8));
+        this.backButton = footer.addChild(Button.builder(Component.translatable("gui.back"), ignored -> this.onBack())
+                .width(120)
+                .build());
+        this.secondaryButton = footer.addChild(Button.builder(Component.literal(""), ignored -> this.onSecondaryAction())
+                .width(120)
+                .build());
+        this.primaryButton = footer.addChild(Button.builder(Component.literal(""), ignored -> this.onPrimaryAction())
+                .width(150)
+                .build());
+        this.layout.visitWidgets(this::addRenderableWidget);
+
+        this.nameBox = new EditBox(this.font, 0, 0, 220, 20, Component.translatable("screen.sharedworld.world_name"));
+        this.nameBox.setMaxLength(128);
+
+        this.motdBox = new EditBox(this.font, 0, 0, 240, 20, SharedWorldText.component("screen.sharedworld.motd_hint", SharedWorldApiClient.currentPlayerName()));
+        this.motdBox.setMaxLength(256);
+        this.motdBox.setHint(SharedWorldText.hint("screen.sharedworld.motd_hint", SharedWorldApiClient.currentPlayerName()));
+
+        this.replaceWorldButton = Button.builder(
+                Component.translatable("screen.sharedworld.replace_world"),
+                ignored -> this.openReplaceWorldScreen()
+        ).width(190).build();
+        this.addRenderableWidget(this.replaceWorldButton);
+
+        this.selectAllBackupsButton = Button.builder(
+                Component.translatable("screen.sharedworld.backups_select_all"),
+                ignored -> this.snapshotList.toggleMarkAll()
+        ).width(120).build();
+        this.addRenderableWidget(this.selectAllBackupsButton);
+
+        this.snapshotList = link.sharedworld.versioned.LayoutCompat.registerTabList(
+                new SnapshotBrowserList(this.minecraft, 120, 100, 0, 36, this), this::addRenderableWidget);
+        this.memberList = link.sharedworld.versioned.LayoutCompat.registerTabList(
+                new MemberBrowserList(this.minecraft, 120, 100, 0, 36, this), this::addRenderableWidget);
+        this.settingsForm.createWidgets();
+
+        this.tabNavigationBar = link.sharedworld.versioned.TabBarCompat.create(this.tabManager, this.width, this.detailsTab, this.settingsTab, this.backupsTab, this.membersTab, this.storageTab);
+        this.addRenderableWidget(this.tabNavigationBar);
+
+        if (this.details == null) {
+            this.reloadData();
+        } else {
+            this.populateDetailFields();
+            this.refreshPreview();
+            this.refreshStatus();
+        }
+
+        this.updateButtons();
+        this.repositionElements();
+        this.tabNavigationBar.selectTab(0, false);
+    }
+
+    @Override
+    protected void repositionElements() {
+        if (this.tabNavigationBar == null) {
+            return;
+        }
+
+        link.sharedworld.versioned.TabBarCompat.arrange(this.tabNavigationBar, this.width);
+        int headerBottom = this.tabNavigationBar.getRectangle().bottom();
+        this.contentArea = new ScreenRectangle(
+                0,
+                headerBottom,
+                this.width,
+                this.height - this.layout.getFooterHeight() - headerBottom
+        );
+        this.tabManager.setTabArea(this.contentArea);
+        this.layout.setHeaderHeight(headerBottom);
+        this.layout.arrangeElements();
+        this.layoutFooterButtons();
+        this.layoutBrowserLists();
+    }
+
+    @Override
+    protected void sharedworldSetInitialFocus() {
+        Tab currentTab = this.tabManager.getCurrentTab();
+        if (currentTab == this.detailsTab) {
+            this.setInitialFocus(this.nameBox);
+        } else if (currentTab == this.backupsTab) {
+            this.setInitialFocus(this.snapshotList);
+        } else if (currentTab == this.membersTab) {
+            this.setInitialFocus(this.memberList);
+        }
+    }
+
+    @Override
+    protected TabNavigationBar sharedworldTabNavigationBar() {
+        return this.tabNavigationBar;
+    }
+
+    @Override
+    protected boolean sharedworldMouseClicked(double mouseX, double mouseY) {
+        if (this.tabManager.getCurrentTab() == this.detailsTab && this.isIconHovered((int) mouseX, (int) mouseY)) {
+            if (!this.isOwner()) {
+                return true;
+            }
+            if (this.selectedIcon != null || this.hasCurrentCustomIcon()) {
+                this.clearIconSelection();
+            } else {
+                this.chooseIcon();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public void onClose() {
+        this.parent.clearTransientFocus();
+        link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, this.parent);
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        if (this.previewTexture != null) {
+            this.previewTexture.clear();
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+        if (this.snapshotList != null) {
+            this.snapshotList.sharedworldSetVisibleForTab(this.tabManager.getCurrentTab() == this.backupsTab);
+        }
+        if (this.memberList != null) {
+            this.memberList.sharedworldSetVisibleForTab(this.tabManager.getCurrentTab() == this.membersTab);
+        }
+        this.syncTabState();
+        this.iconHovered = this.isIconHovered(mouseX, mouseY);
+        this.updateButtons();
+        this.sharedworldRenderMenuBackground(guiGraphics);
+        super.render(guiGraphics, mouseX, mouseY, partialTick);
+
+        if (this.contentArea != null) {
+            this.renderActiveTabDecorations(guiGraphics);
+        }
+        // Anchored as low as the footer allows: the centered preview card ends
+        // just above this strip, and the loading line must not touch it.
+        this.statusBanner.renderBottomCentered(guiGraphics, this.font, this.width / 2, this.height - FOOTER_HEIGHT - 2, Math.min(this.width - 40, 420));
+    }
+
+    /** Owner + idle: the only state in which the list offers bulk-delete ticks. */
+    boolean canManageBackups() {
+        return this.isOwner() && !this.loading && !this.actionInFlight;
+    }
+
+    void onSnapshotMarksChanged() {
+        this.confirmDelete = false;
+        this.confirmRestore = false;
+        this.refreshStatus();
+        this.updateButtons();
+    }
+
+    private List<String> markedBackupIds() {
+        return this.snapshotList == null ? List.of() : this.snapshotList.markedSnapshotIds();
+    }
+
+    void onSnapshotSelected(WorldSnapshotSummaryDto snapshot) {
+        this.selectedSnapshot = snapshot;
+        this.resetConfirms();
+        this.refreshStatus();
+    }
+
+    void onMemberSelected(WorldMembershipDto membership) {
+        this.selectedMember = membership;
+        this.resetConfirms();
+        this.refreshStatus();
+    }
+
+    private void renderActiveTabDecorations(GuiGraphics guiGraphics) {
+        if (this.tabManager.getCurrentTab() == this.detailsTab) {
+            this.renderDetailsDecorations(guiGraphics);
+        } else if (this.tabManager.getCurrentTab() == this.settingsTab) {
+            this.renderSettingsDecorations(guiGraphics);
+        } else if (this.tabManager.getCurrentTab() == this.backupsTab) {
+            this.renderBackupsDecorations(guiGraphics);
+        } else if (this.tabManager.getCurrentTab() == this.membersTab) {
+            this.renderMembersDecorations(guiGraphics);
+        } else if (this.tabManager.getCurrentTab() == this.storageTab) {
+            this.renderStorageDecorations(guiGraphics);
+        }
+    }
+
+    private void renderSettingsDecorations(GuiGraphics guiGraphics) {
+        int top = this.contentArea.top();
+        // Under the two-button left column, wrapped to that column's width so
+        // it can never run into the gamerule toggles on the right.
+        int columnWidth = Math.min(170, this.contentArea.width() / 2 - 24);
+        int leftColumn = this.contentArea.left() + (this.contentArea.width() / 2 - columnWidth) / 2;
+        if (!this.isOwner()) {
+            WrappedText.draw(guiGraphics, this.font, Component.translatable("screen.sharedworld.settings_owner_only"),
+                    leftColumn,
+                    top + 14,
+                    this.contentArea.width() - 76,
+                    0xFFFFD37A
+            );
+        }
+        int doomed = this.settingsForm.backupsDeletedBySave(this.snapshots.size());
+        if (doomed > 0) {
+            // Under the max-backups button (third row of the left column): the
+            // one thing worth a warning here; lowering the cap below what is
+            // stored deletes backups the moment the settings are saved.
+            WrappedText.draw(guiGraphics, this.font, doomed == 1
+                            ? Component.translatable("screen.sharedworld.settings_max_backups_lower_warning_one")
+                            : Component.translatable("screen.sharedworld.settings_max_backups_lower_warning", doomed),
+                    leftColumn,
+                    top + 34 + 72 + 6,
+                    columnWidth,
+                    0xFFFFD37A
+            );
+        }
+    }
+
+    private void renderDetailsDecorations(GuiGraphics guiGraphics) {
+        int left = this.contentArea.left() + 38;
+        int top = this.contentArea.top();
+        int iconX = this.iconAreaX();
+        int iconY = this.iconAreaY();
+
+        guiGraphics.drawString(this.font, Component.translatable("screen.sharedworld.world_name"), left, top + 10, 0xFFA0A0A0);
+        guiGraphics.drawString(this.font, Component.translatable("screen.sharedworld.motd"), left, top + 58, 0xFFA0A0A0);
+        WorldPreviewCard.renderIconWell(guiGraphics, this.previewTexture, iconX, iconY, this.isOwner(), this.iconHovered, this.selectedIcon != null || this.hasCurrentCustomIcon());
+        WorldPreviewCard.renderCard(guiGraphics, this.font, this.previewTexture, WorldPreviewCard.cardX(this.contentArea), this.previewCardY(), this.previewWorldName(), this.previewMotd());
+        if (this.shouldShowDetailsValidation()) {
+            guiGraphics.drawString(
+                    this.font,
+                    Component.translatable("screen.sharedworld.validation_world_name_short"),
+                    left,
+                    link.sharedworld.versioned.WidgetCompat.bottom(this.nameBox) + 6,
+                    0xFFFF5555
+            );
+        }
+    }
+
+    private void renderBackupsDecorations(GuiGraphics guiGraphics) {
+        int detailX = this.contentArea.left() + 202;
+        int detailY = this.contentArea.top() + 18;
+        int detailWidth = this.contentArea.width() - 226;
+
+        this.drawPanel(guiGraphics, detailX, detailY, detailWidth, this.contentArea.height() - 36, 0x7F000000, 0xFF6C6C6C);
+
+        if (this.selectedSnapshot == null) {
+            WrappedText.draw(guiGraphics, this.font, Component.translatable("screen.sharedworld.backups_empty"), detailX + 12, detailY + 18, detailWidth - 24, 0xFFB8C5D6);
+            return;
+        }
+        int marked = this.markedBackupIds().size();
+        if (marked > 0) {
+            WrappedText.draw(guiGraphics, this.font, Component.translatable("screen.sharedworld.backups_marked", marked), detailX + 12, detailY + 84, detailWidth - 24, 0xFFF2C25B);
+        }
+
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 18, Component.translatable("screen.sharedworld.backups_created"), formatTimestamp(this.selectedSnapshot.createdAt()), 84);
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 34, Component.translatable("screen.sharedworld.backups_files"), String.valueOf(this.selectedSnapshot.fileCount()), 84);
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 50, Component.translatable("screen.sharedworld.backups_size"), formatBytes(this.selectedSnapshot.totalCompressedSize()), 84);
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 66, Component.translatable("screen.sharedworld.backups_state"), SharedWorldText.string(this.selectedSnapshot.isLatest()
+                ? "screen.sharedworld.backups_state_current"
+                : "screen.sharedworld.backups_state_earlier"), 84);
+        if (!this.isOwner() && !this.selectedSnapshot.isLatest()) {
+            WrappedText.draw(guiGraphics, this.font, Component.translatable("screen.sharedworld.backups_owner_only"), detailX + 12, detailY + 96, detailWidth - 24, 0xFFFFD37A);
+        }
+
+    }
+
+    private void renderMembersDecorations(GuiGraphics guiGraphics) {
+        int detailX = this.contentArea.left() + 188;
+        int detailY = this.contentArea.top() + 18;
+        int detailWidth = this.contentArea.width() - 212;
+
+        this.drawPanel(guiGraphics, detailX, detailY, detailWidth, this.contentArea.height() - 36, 0x7F000000, 0xFF6C6C6C);
+
+        if (this.selectedMember == null) {
+            WrappedText.draw(guiGraphics, this.font, Component.translatable("screen.sharedworld.members_empty"), detailX + 12, detailY + 18, detailWidth - 24, 0xFFB8C5D6);
+            return;
+        }
+
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 18, Component.translatable("screen.sharedworld.members_player"), this.selectedMember.playerName(), 84, detailWidth - 24 - 84);
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 34, Component.translatable("screen.sharedworld.members_role"), formatRole(this.selectedMember.role()), 84);
+        this.drawKeyValue(guiGraphics, detailX + 12, detailY + 50, Component.translatable("screen.sharedworld.members_joined"), formatTimestamp(this.selectedMember.joinedAt()), 84);
+        this.drawKeyValue(
+                guiGraphics,
+                detailX + 12,
+                detailY + 66,
+                Component.translatable("screen.sharedworld.members_commands"),
+                Component.translatable(this.isOwnerMembership(this.selectedMember) || this.selectedMember.canUseCommands()
+                        ? "screen.sharedworld.members_commands_allowed"
+                        : "screen.sharedworld.members_commands_blocked").getString(),
+                84
+        );
+        if (!this.isOwner() && !this.isOwnerMembership(this.selectedMember)) {
+            WrappedText.draw(guiGraphics, this.font, Component.translatable("screen.sharedworld.members_owner_only"), detailX + 12, detailY + 96, detailWidth - 24, 0xFFFFD37A);
+        }
+
+    }
+
+    private void renderStorageDecorations(GuiGraphics guiGraphics) {
+        int left = this.contentArea.left() + 36;
+        int width = this.contentArea.width() - 72;
+        int top = this.contentArea.top() + 18;
+        this.drawPanel(guiGraphics, left, top, width, this.contentArea.height() - 36, 0x7F000000, 0xFF6C6C6C);
+        int storageValueWidth = width - 28 - 108;
+        this.drawKeyValue(guiGraphics, left + 14, top + 18, Component.translatable("screen.sharedworld.storage_provider"), formatStorageProvider(this.details), 108, storageValueWidth);
+        this.drawKeyValue(guiGraphics, left + 14, top + 40, Component.translatable("screen.sharedworld.storage_account"), formatStorageAccount(this.details, this.storageUsage), 108, storageValueWidth);
+        this.drawKeyValue(guiGraphics, left + 14, top + 62, Component.translatable("screen.sharedworld.storage_used_by_world"), formatUsedByWorld(this.storageUsage), 108, storageValueWidth);
+        this.drawKeyValue(guiGraphics, left + 14, top + 84, Component.translatable("screen.sharedworld.storage_quota"), formatQuota(this.storageUsage), 108, storageValueWidth);
+        renderQuotaBar(guiGraphics, left + 14, top + 100, width - 28);
+    }
+
+    /**
+     * C4: the quota as a bar, because "13.8 / 15.0 GB" reads as fine while
+     * 92% reads as a problem. Warns at >=90% and shouts when the Drive is
+     * effectively full; the state that silently stopped a real user's
+     * backups.
+     */
+    private void renderQuotaBar(GuiGraphics guiGraphics, int left, int top, int width) {
+        Double fraction = EditScreenFormats.quotaFraction(this.storageUsage);
+        if (fraction == null) {
+            return;
+        }
+        int filled = (int) Math.round(Math.min(1.0, fraction) * (width - 2));
+        int fillColor = fraction >= 0.99 ? 0xFFE04040 : fraction >= 0.9 ? 0xFFE0A030 : 0xFF4C9A4C;
+        guiGraphics.fill(left, top, left + width, top + 8, 0xFF3A3A3A);
+        guiGraphics.fill(left + 1, top + 1, left + 1 + filled, top + 7, fillColor);
+        if (fraction >= 0.9) {
+            String warningKey = fraction >= 0.99
+                    ? "screen.sharedworld.storage_quota_full"
+                    : "screen.sharedworld.storage_quota_near_full";
+            WrappedText.draw(guiGraphics, this.font, Component.translatable(warningKey), left, top + 14, width, fraction >= 0.99 ? 0xFFFF6A6A : 0xFFFFD37A);
+        }
+    }
+
+    private void updateButtons() {
+        Tab currentTab = this.tabManager.getCurrentTab();
+        boolean tabsUnlocked = !this.loading;
+
+        if (this.tabNavigationBar != null) {
+            // Tab 0 (details) stays reachable while loading; the rest unlock with the data.
+            for (int tab = 0; tab < TAB_COUNT; tab++) {
+                link.sharedworld.versioned.TabBarCompat.setTabActive(this.tabNavigationBar, tab, tab == 0 || tabsUnlocked);
+            }
+        }
+
+        this.backButton.setMessage(Component.translatable("gui.back"));
+        this.backButton.active = !this.actionInFlight;
+
+        if (this.replaceWorldButton != null) {
+            this.replaceWorldButton.visible = currentTab == this.detailsTab && this.isOwner();
+            this.replaceWorldButton.active = !this.loading && !this.actionInFlight && this.isOwner() && this.details != null;
+        }
+        if (this.selectAllBackupsButton != null) {
+            long deletable = this.snapshots.stream().filter(snapshot -> !snapshot.isLatest()).count();
+            int marked = this.markedBackupIds().size();
+            this.selectAllBackupsButton.visible = currentTab == this.backupsTab && this.isOwner() && deletable > 1;
+            this.selectAllBackupsButton.active = this.canManageBackups();
+            this.selectAllBackupsButton.setMessage(Component.translatable(marked > 0 && marked >= deletable
+                    ? "screen.sharedworld.backups_select_none"
+                    : "screen.sharedworld.backups_select_all"));
+        }
+        if (currentTab == this.detailsTab) {
+            this.primaryButton.visible = true;
+            this.secondaryButton.visible = this.isOwner();
+            this.secondaryButton.setMessage(Component.translatable("screen.sharedworld.export_to_singleplayer"));
+            this.secondaryButton.active = !this.loading && !this.actionInFlight && this.isOwner();
+            this.primaryButton.setMessage(Component.translatable(this.savingDetails
+                    ? "screen.sharedworld.saving"
+                    : "screen.sharedworld.save_changes"));
+            this.primaryButton.active = !this.loading && !this.actionInFlight && this.isOwner() && this.isDetailsValid() && this.isDetailsDirty() && !this.savingDetails;
+        } else if (currentTab == this.backupsTab) {
+            this.primaryButton.visible = true;
+            this.secondaryButton.visible = true;
+            int marked = this.markedBackupIds().size();
+            if (marked > 0) {
+                this.secondaryButton.setMessage(Component.translatable(this.confirmDelete
+                        ? "screen.sharedworld.confirm_delete_backups"
+                        : "screen.sharedworld.delete_backups", marked));
+            } else {
+                this.secondaryButton.setMessage(Component.translatable(this.confirmDelete
+                        ? "screen.sharedworld.confirm_delete"
+                        : "screen.sharedworld.delete_backup"));
+            }
+            this.secondaryButton.active = this.canManageBackups() && (marked > 0 || (this.selectedSnapshot != null && !this.selectedSnapshot.isLatest()));
+            this.primaryButton.setMessage(Component.translatable(this.confirmRestore
+                    ? "screen.sharedworld.confirm_restore"
+                    : "screen.sharedworld.restore_backup"));
+            this.primaryButton.active = this.canManageBackups() && marked == 0 && this.selectedSnapshot != null && !this.selectedSnapshot.isLatest();
+        } else if (currentTab == this.membersTab) {
+            this.primaryButton.visible = true;
+            this.secondaryButton.visible = true;
+            this.secondaryButton.setMessage(Component.translatable(
+                    this.selectedMember != null && this.selectedMember.canUseCommands()
+                            ? "screen.sharedworld.revoke_commands"
+                            : "screen.sharedworld.allow_commands"));
+            this.secondaryButton.active = !this.loading && !this.actionInFlight && this.isOwner() && this.selectedMember != null && !this.isOwnerMembership(this.selectedMember);
+            this.primaryButton.setMessage(Component.translatable(this.confirmKick
+                    ? "screen.sharedworld.confirm_remove"
+                    : "screen.sharedworld.remove_member"));
+            this.primaryButton.active = !this.loading && !this.actionInFlight && this.isOwner() && this.selectedMember != null && !this.isOwnerMembership(this.selectedMember);
+        } else if (currentTab == this.settingsTab) {
+            this.primaryButton.visible = true;
+            this.secondaryButton.visible = false;
+            this.secondaryButton.active = false;
+            this.primaryButton.setMessage(Component.translatable(this.savingSettings
+                    ? "screen.sharedworld.saving"
+                    : "screen.sharedworld.save_settings"));
+            this.primaryButton.active = !this.loading && !this.actionInFlight && this.isOwner() && this.settingsForm.dirty() && !this.savingSettings;
+            this.settingsForm.updateWidgets(this.isOwner() && !this.loading && !this.actionInFlight && !this.savingSettings);
+        } else {
+            this.primaryButton.visible = false;
+            this.primaryButton.active = false;
+            this.secondaryButton.visible = false;
+            this.secondaryButton.active = false;
+        }
+
+        this.nameBox.setEditable(this.isOwner());
+        this.motdBox.setEditable(this.isOwner());
+    }
+
+    private void syncTabState() {
+        Tab currentTab = this.tabManager.getCurrentTab();
+        if (currentTab == this.lastTab) {
+            return;
+        }
+        this.lastTab = currentTab;
+        this.repositionElements();
+        this.resetConfirms();
+        this.refreshStatus();
+    }
+
+    private void layoutFooterButtons() {
+        int availableWidth = Math.min(420, this.width - 48);
+        int buttonWidth = Math.max(100, (availableWidth - 16) / 3);
+        this.backButton.setWidth(buttonWidth);
+        this.secondaryButton.setWidth(buttonWidth);
+        this.primaryButton.setWidth(buttonWidth);
+        this.layout.arrangeElements();
+    }
+
+    private void layoutBrowserLists() {
+        if (this.contentArea == null) {
+            return;
+        }
+        this.snapshotList.setPosition(this.contentArea.left() + CONTENT_MARGIN, this.contentArea.top() + 18);
+        this.snapshotList.setWidth(178);
+        this.snapshotList.setHeight(this.contentArea.height() - 36);
+        this.memberList.setPosition(this.contentArea.left() + CONTENT_MARGIN, this.contentArea.top() + 18);
+        this.memberList.setWidth(164);
+        this.memberList.setHeight(this.contentArea.height() - 36);
+    }
+
+    private void onBack() {
+        if (!this.actionInFlight) {
+            this.onClose();
+        }
+    }
+
+    private void onPrimaryAction() {
+        Tab currentTab = this.tabManager.getCurrentTab();
+        if (currentTab == this.detailsTab) {
+            this.saveDetails();
+            return;
+        }
+        if (currentTab == this.backupsTab) {
+            if (this.confirmRestore) {
+                this.restoreSnapshot();
+            } else if (this.selectedSnapshot != null && !this.selectedSnapshot.isLatest() && this.isOwner() && this.markedBackupIds().isEmpty()) {
+                this.confirmRestore = true;
+                this.confirmDelete = false;
+                this.refreshStatus();
+            }
+            return;
+        }
+        if (currentTab == this.membersTab) {
+            if (this.confirmKick) {
+                this.kickSelectedMember();
+            } else if (this.selectedMember != null && !this.isOwnerMembership(this.selectedMember) && this.isOwner()) {
+                this.confirmKick = true;
+                this.refreshStatus();
+            }
+            return;
+        }
+        if (currentTab == this.settingsTab) {
+            this.saveSettings();
+            return;
+        }
+    }
+
+    private void onSecondaryAction() {
+        Tab currentTab = this.tabManager.getCurrentTab();
+        if (currentTab == this.detailsTab) {
+            if (this.isOwner() && !this.loading && !this.actionInFlight && this.details != null) {
+                link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, new ExportSharedWorldProgressScreen(this, this.details));
+            }
+            return;
+        }
+        if (currentTab == this.backupsTab) {
+            if (this.confirmDelete) {
+                this.deleteSnapshots();
+            } else if (this.isOwner() && (!this.markedBackupIds().isEmpty() || (this.selectedSnapshot != null && !this.selectedSnapshot.isLatest()))) {
+                this.confirmDelete = true;
+                this.confirmRestore = false;
+                this.refreshStatus();
+            }
+            return;
+        }
+        if (currentTab == this.membersTab) {
+            this.toggleSelectedMemberCommands();
+            return;
+        }
+    }
+
+    private void reloadData() {
+        this.loading = true;
+        this.actionInFlight = true;
+        this.setStatusInfoKey("screen.sharedworld.edit_status_loading");
+        this.dataController.reload(this.world.id(), loaded -> {
+            this.loading = false;
+            this.actionInFlight = false;
+            this.applyLoadedState(loaded);
+            this.refreshStatus();
+            this.updateButtons();
+        }, error -> {
+            this.loading = false;
+            this.actionInFlight = false;
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+            this.updateButtons();
+        });
+    }
+
+    private void applyLoadedState(EditSharedWorldDataController.LoadedState loaded) {
+        this.details = loaded.details();
+        this.storageUsage = loaded.storageUsage();
+        this.snapshots = EditSharedWorldDataController.sortedSnapshots(loaded.snapshots());
+        this.memberships = EditSharedWorldDataController.normalizedMemberships(loaded.details());
+        this.selectedSnapshot = chooseSelected(this.snapshots, this.selectedSnapshot == null ? null : this.selectedSnapshot.snapshotId(), WorldSnapshotSummaryDto::snapshotId);
+        this.selectedMember = chooseSelected(this.memberships, this.selectedMember == null ? null : this.selectedMember.playerUuid(), WorldMembershipDto::playerUuid);
+        this.populateDetailFields();
+        this.refreshPreview();
+        this.snapshotList.setSnapshots(this.snapshots, this.selectedSnapshot == null ? null : this.selectedSnapshot.snapshotId());
+        this.memberList.setMembers(this.memberships, this.selectedMember == null ? null : this.selectedMember.playerUuid());
+    }
+
+    private void populateDetailFields() {
+        this.nameBox.setValue(this.details == null || this.details.name() == null ? "" : this.details.name());
+        this.motdBox.setValue(this.details == null ? SharedWorldMetadataFormat.defaultMotd() : SharedWorldMetadataFormat.encodeMotdInput(this.details.motd()));
+        this.selectedIcon = null;
+        this.clearCustomIcon = false;
+        this.populateSettingsFields();
+    }
+
+    private void populateSettingsFields() {
+        this.settingsForm.populate(this.details == null ? null : this.details.settings());
+        if (this.settingsForm.prefillFailed()) {
+            this.setStatusError(SharedWorldText.string("screen.sharedworld.edit_settings_unreadable"));
+        }
+    }
+
+    private void saveSettings() {
+        if (!this.isOwner() || this.savingSettings || !this.settingsForm.dirty()) {
+            return;
+        }
+        if (this.settingsForm.prefillFailed()) {
+            this.setStatusError(SharedWorldText.string("screen.sharedworld.edit_settings_unreadable"));
+            return;
+        }
+        this.savingSettings = true;
+        this.actionInFlight = true;
+        this.setStatusInfoKey("screen.sharedworld.edit_status_saving_settings");
+        this.updateButtons();
+        link.sharedworld.api.SharedWorldModels.WorldSettingsDto dto = this.settingsForm.currentDto();
+        // A lowered backups cap prunes on the backend as the save lands; the
+        // Backups tab must not keep offering snapshots that no longer exist.
+        boolean pruning = this.settingsForm.backupsDeletedBySave(this.snapshots.size()) > 0;
+        this.dataController.saveSettings(this.world.id(), dto, updated -> {
+            this.savingSettings = false;
+            this.actionInFlight = false;
+            this.details = updated;
+            this.settingsForm.markSaved(dto);
+            this.setStatusSuccessKey("screen.sharedworld.edit_status_settings_saved");
+            // Owner-hosting shortcut: reach the live server immediately instead
+            // of waiting for the next heartbeat.
+            SharedWorldClient.hostingManager().applyLocalWorldSettingsChange(this.world.id(), dto);
+            this.updateButtons();
+            if (pruning) {
+                this.reloadData();
+            }
+        }, error -> {
+            this.savingSettings = false;
+            this.actionInFlight = false;
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+            this.updateButtons();
+        });
+    }
+
+    private void saveDetails() {
+        if (!this.isOwner() || !this.isDetailsValid() || !this.isDetailsDirty()) {
+            return;
+        }
+        this.savingDetails = true;
+        this.actionInFlight = true;
+        this.setStatusInfoKey("screen.sharedworld.edit_status_saving");
+        this.dataController.saveDetails(
+                new EditSharedWorldDataController.SaveDetailsRequest(
+                        this.world.id(),
+                        this.nameBox.getValue().trim(),
+                        SharedWorldMetadataFormat.effectiveMotd(this.motdBox.getValue()),
+                        this.selectedIcon,
+                        this.clearCustomIcon
+                ),
+                updated -> {
+                    this.savingDetails = false;
+                    this.actionInFlight = false;
+                    this.setStatusSuccessKey("screen.sharedworld.edit_status_saved");
+                    this.reloadData();
+                    this.parent.onChildOperationFinished(this.world.id());
+                },
+                error -> {
+                    this.savingDetails = false;
+                    this.actionInFlight = false;
+                    this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+                    this.updateButtons();
+                }
+        );
+    }
+
+    private void restoreSnapshot() {
+        WorldSnapshotSummaryDto snapshot = this.selectedSnapshot;
+        if (snapshot == null || snapshot.isLatest() || !this.isOwner()) {
+            return;
+        }
+        this.actionInFlight = true;
+        this.setStatusWarningKey("screen.sharedworld.edit_status_restoring_backup");
+        this.dataController.restoreSnapshot(this.world.id(), snapshot.snapshotId(), () -> {
+            this.actionInFlight = false;
+            this.confirmRestore = false;
+            this.setStatusSuccessKey("screen.sharedworld.edit_status_backup_restored");
+            this.selectedSnapshot = null;
+            this.reloadData();
+        }, error -> {
+            this.actionInFlight = false;
+            this.confirmRestore = false;
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+            this.updateButtons();
+        });
+    }
+
+    /**
+     * Ticked rows win over the highlighted one; either way it is a single
+     * request (0.4.5 bulk endpoint) that answers as soon as the backups are
+     * gone; Drive space is reclaimed by the backend afterwards.
+     */
+    private void deleteSnapshots() {
+        List<String> ids = this.markedBackupIds();
+        if (ids.isEmpty()) {
+            WorldSnapshotSummaryDto snapshot = this.selectedSnapshot;
+            if (snapshot == null || snapshot.isLatest()) {
+                return;
+            }
+            ids = List.of(snapshot.snapshotId());
+        }
+        if (!this.isOwner()) {
+            return;
+        }
+        int count = ids.size();
+        this.actionInFlight = true;
+        if (count == 1) {
+            this.setStatusWarningKey("screen.sharedworld.edit_status_deleting_backup");
+        } else {
+            this.setStatusWarningKey("screen.sharedworld.edit_status_deleting_backups", count);
+        }
+        this.dataController.deleteSnapshots(this.world.id(), ids, () -> {
+            this.actionInFlight = false;
+            this.confirmDelete = false;
+            this.snapshotList.clearMarks();
+            if (count == 1) {
+                this.setStatusSuccessKey("screen.sharedworld.edit_status_backup_deleted");
+            } else {
+                this.setStatusSuccessKey("screen.sharedworld.edit_status_backups_deleted", count);
+            }
+            this.reloadData();
+        }, error -> {
+            this.actionInFlight = false;
+            this.confirmDelete = false;
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+            this.updateButtons();
+        });
+    }
+
+    private void kickSelectedMember() {
+        WorldMembershipDto member = this.selectedMember;
+        if (member == null || this.isOwnerMembership(member) || !this.isOwner()) {
+            return;
+        }
+        this.actionInFlight = true;
+        this.setStatusWarningKey("screen.sharedworld.edit_status_removing_member");
+        this.dataController.kickMember(this.world.id(), member.playerUuid(), () -> {
+            this.actionInFlight = false;
+            this.confirmKick = false;
+            this.setStatusSuccessKey("screen.sharedworld.edit_status_member_removed");
+            this.reloadData();
+        }, error -> {
+            this.actionInFlight = false;
+            this.confirmKick = false;
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+            this.updateButtons();
+        });
+    }
+
+    private void openReplaceWorldScreen() {
+        if (this.isOwner() && !this.loading && !this.actionInFlight && this.details != null) {
+            link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, new ReplaceSharedWorldScreen(this, this.details));
+        }
+    }
+
+    void onReplaceFinished(String message) {
+        this.setStatusSuccess(message);
+        link.sharedworld.versioned.GuiCompat.clearFocus(this);
+        link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, this);
+        this.reloadData();
+    }
+
+    void onExportFinished(String message) {
+        this.setStatusSuccess(message);
+        this.updateButtons();
+        link.sharedworld.versioned.GuiCompat.clearFocus(this);
+        link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, this);
+    }
+
+    private void toggleSelectedMemberCommands() {
+        WorldMembershipDto member = this.selectedMember;
+        if (member == null || this.isOwnerMembership(member) || !this.isOwner()) {
+            return;
+        }
+        boolean grantCommands = !member.canUseCommands();
+        this.actionInFlight = true;
+        this.setStatusWarningKey("screen.sharedworld.edit_status_updating_permissions");
+        this.dataController.setMemberCommandPermission(this.world.id(), member.playerUuid(), grantCommands, updated -> {
+            this.actionInFlight = false;
+            this.setStatusSuccessKey(grantCommands
+                    ? "screen.sharedworld.edit_status_commands_allowed"
+                    : "screen.sharedworld.edit_status_commands_revoked");
+            // Owner-hosting shortcut: reach the live integrated server now rather
+            // than on the next heartbeat echo.
+            var hostingManager = SharedWorldClient.hostingManager();
+            if (hostingManager != null) {
+                hostingManager.applyLocalMemberPermissionChange(
+                        this.world.id(),
+                        member.playerUuid(),
+                        member.playerName(),
+                        grantCommands
+                );
+            }
+            this.reloadData();
+        }, error -> {
+            this.actionInFlight = false;
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(error));
+            this.updateButtons();
+        });
+    }
+
+    private void chooseIcon() {
+        SharedWorldClient.customIconStore().chooseIcon(icon -> {
+            // The dialog may answer after the player left this screen (26.3+).
+            if (link.sharedworld.versioned.ClientCompat.currentScreen(this.minecraft) != this) {
+                return;
+            }
+            this.selectedIcon = icon;
+            this.clearCustomIcon = false;
+            this.refreshPreview();
+            this.refreshStatus();
+        }, exception -> {
+            if (link.sharedworld.versioned.ClientCompat.currentScreen(this.minecraft) != this) {
+                return;
+            }
+            this.setStatusError(SharedWorldMetadataFormat.friendlyMessage(exception));
+        });
+    }
+
+    private void clearIconSelection() {
+        this.selectedIcon = null;
+        this.clearCustomIcon = true;
+        this.refreshPreview();
+        this.refreshStatus();
+    }
+
+    private void refreshPreview() {
+        SharedWorldMetadataIcons.uploadPreview(
+                SharedWorldClient.customIconStore(),
+                this.previewTexture,
+                this.selectedIcon,
+                this::fallbackPreviewPath
+        );
+    }
+
+    private Path fallbackPreviewPath() {
+        if (!this.clearCustomIcon) {
+            Path customIcon = SharedWorldClient.customIconStore().resolveCachedIcon(this.world);
+            if (customIcon != null) {
+                return customIcon;
+            }
+            if (this.details != null && !Objects.equals(this.details.customIconStorageKey(), this.world.customIconStorageKey())) {
+                customIcon = SharedWorldClient.customIconStore().resolveCachedIcon(this.details.customIconStorageKey(), this.details.customIconDownload());
+                if (customIcon != null) {
+                    return customIcon;
+                }
+            }
+        }
+        return this.worldStore.workingCopy(this.world.id()).resolve("icon.png");
+    }
+
+    private void refreshStatus() {
+        if (this.loading) {
+            this.setStatusInfoKey("screen.sharedworld.edit_status_loading");
+            return;
+        }
+        if (this.confirmRestore) {
+            this.setStatusWarningKey("screen.sharedworld.edit_status_restore_confirm");
+            return;
+        }
+        if (this.confirmDelete) {
+            int marked = this.markedBackupIds().size();
+            if (marked > 0) {
+                this.setStatusWarningKey("screen.sharedworld.edit_status_delete_confirm_many", marked);
+            } else {
+                this.setStatusWarningKey("screen.sharedworld.edit_status_delete_confirm");
+            }
+            return;
+        }
+        if (this.confirmKick) {
+            this.setStatusWarningKey("screen.sharedworld.edit_status_remove_confirm");
+            return;
+        }
+        if (this.tabManager.getCurrentTab() == this.detailsTab && this.isDetailsDirty()) {
+            this.setStatusInfoKey("screen.sharedworld.edit_status_ready_to_save");
+        } else {
+            this.statusBanner.clearSticky();
+        }
+    }
+
+    private boolean isDetailsDirty() {
+        if (this.details == null) {
+            return false;
+        }
+        String currentName = this.nameBox.getValue().trim();
+        String currentMotd = SharedWorldMetadataFormat.effectiveMotd(this.motdBox.getValue());
+        return !Objects.equals(currentName, blankOr(this.details.name(), ""))
+                || !Objects.equals(currentMotd, blankOr(this.details.motd(), ""))
+                || this.selectedIcon != null
+                || this.clearCustomIcon;
+    }
+
+    private boolean isDetailsValid() {
+        return this.nameBox.getValue().trim().length() >= 3;
+    }
+
+    private boolean isOwner() {
+        if (this.details != null && this.details.membership() != null) {
+            return "owner".equalsIgnoreCase(this.details.membership().role());
+        }
+        return this.world.ownerUuid() != null && this.world.ownerUuid().equalsIgnoreCase(SharedWorldApiClient.currentBackendPlayerUuidWithHyphens());
+    }
+
+    private boolean isOwnerMembership(WorldMembershipDto membership) {
+        return membership != null && "owner".equalsIgnoreCase(membership.role());
+    }
+
+    private boolean hasCurrentCustomIcon() {
+        return !this.clearCustomIcon && this.details != null && this.details.customIconStorageKey() != null && !this.details.customIconStorageKey().isBlank();
+    }
+
+    private boolean isIconHovered(int mouseX, int mouseY) {
+        if (this.contentArea == null || this.tabManager.getCurrentTab() != this.detailsTab) {
+            return false;
+        }
+        return WorldPreviewCard.iconHovered(this.iconAreaX(), this.iconAreaY(), mouseX, mouseY);
+    }
+
+    private int iconAreaX() {
+        return WorldPreviewCard.iconX(this.contentArea);
+    }
+
+    private int iconAreaY() {
+        return WorldPreviewCard.iconY(this.contentArea, this.previewCardY());
+    }
+
+    private int previewCardY() {
+        // Centered between the Replace World row and the footer so the card
+        // neither glues to the button at small heights nor drifts toward the
+        // footer at large ones. A live status banner (text-only, drawn after
+        // this card) may transiently overlap the card's lower edge at the
+        // minimum window height; there is no room to avoid that without
+        // pinning the card back against the button. The create screen keeps
+        // its bottom-anchored formula: its details step has no widget above
+        // the card, so centering there has nothing to center against.
+        int fallback = this.height - FOOTER_HEIGHT - SharedWorldStatusBanner.BAND_HEIGHT - SharedWorldServerList.ROW_HEIGHT - 2;
+        if (this.replaceWorldButton == null) {
+            return fallback;
+        }
+        int replaceBottom = this.replaceWorldButton.getY() + this.replaceWorldButton.getHeight();
+        int footerTop = this.height - FOOTER_HEIGHT;
+        int centered = replaceBottom + ((footerTop - replaceBottom) - SharedWorldServerList.ROW_HEIGHT) / 2;
+        return Math.max(replaceBottom + 6, centered);
+    }
+
+    private String previewWorldName() {
+        String name = this.nameBox.getValue().trim();
+        return name.isBlank() ? SharedWorldText.displayWorldName(this.world.name()) : name;
+    }
+
+    private String previewMotd() {
+        return SharedWorldMetadataFormat.effectiveMotd(this.motdBox.getValue());
+    }
+
+    /** The item with preferredId when present, else the first item, else null. */
+    private static <T> T chooseSelected(List<T> items, String preferredId, Function<T, String> idOf) {
+        if (items.isEmpty()) {
+            return null;
+        }
+        return items.stream().filter(item -> preferredId != null && preferredId.equals(idOf.apply(item))).findFirst().orElse(items.get(0));
+    }
+
+    /** Automation hook for the dev-helper drivers: select a tab by index. */
+    public void sharedworldSelectTab(int index) {
+        if (this.tabNavigationBar != null) {
+            this.tabNavigationBar.selectTab(index, true);
+        }
+    }
+
+    /** A child screen aborted an operation on the player's request. */
+    void showTransientWarning(String message) {
+        this.statusBanner.setTransient(SharedWorldStatusBanner.Kind.WARNING, Component.literal(message), SUCCESS_STATUS_TTL_MS);
+    }
+
+    private void resetConfirms() {
+        this.confirmRestore = false;
+        this.confirmDelete = false;
+        this.confirmKick = false;
+    }
+
+
+    private void setStatusInfoKey(String key, Object... args) {
+        this.statusBanner.set(SharedWorldStatusBanner.Kind.INFO, Component.translatable(key, args));
+    }
+
+    private void setStatusSuccess(String message) {
+        // Confirmations clear themselves; prompts and errors stay until acted on.
+        this.statusBanner.setTransient(SharedWorldStatusBanner.Kind.SUCCESS, Component.literal(message), SUCCESS_STATUS_TTL_MS);
+    }
+
+    private void setStatusSuccessKey(String key, Object... args) {
+        // Confirmations clear themselves; prompts and errors stay until acted on.
+        this.statusBanner.setTransient(SharedWorldStatusBanner.Kind.SUCCESS, Component.translatable(key, args), SUCCESS_STATUS_TTL_MS);
+    }
+
+
+    private void setStatusWarningKey(String key, Object... args) {
+        this.statusBanner.set(SharedWorldStatusBanner.Kind.WARNING, Component.translatable(key, args));
+    }
+
+    private void setStatusError(String message) {
+        this.statusBanner.set(SharedWorldStatusBanner.Kind.ERROR, Component.literal(message));
+    }
+
+    private void drawPanel(GuiGraphics guiGraphics, int x, int y, int width, int height, int fill, int border) {
+        guiGraphics.fill(x, y, x + width, y + height, fill);
+        guiGraphics.hLine(x, x + width - 1, y, border);
+        guiGraphics.hLine(x, x + width - 1, y + height - 1, border);
+        guiGraphics.vLine(x, y, y + height - 1, border);
+        guiGraphics.vLine(x + width - 1, y, y + height - 1, border);
+    }
+
+    private void drawKeyValue(GuiGraphics guiGraphics, int x, int y, Component key, String value, int valueOffset) {
+        this.drawKeyValue(guiGraphics, x, y, key, value, valueOffset, Integer.MAX_VALUE);
+    }
+
+    private void drawKeyValue(GuiGraphics guiGraphics, int x, int y, Component key, String value, int valueOffset, int maxValueWidth) {
+        guiGraphics.drawString(this.font, key, x, y, 0xFF8EA3BC);
+        String display = blankOr(value, SharedWorldText.string("screen.sharedworld.not_set"));
+        guiGraphics.drawString(this.font, Component.literal(SharedWorldText.truncate(this.font, display, maxValueWidth)), x + valueOffset, y, 0xFFFFFFFF);
+    }
+
+    private boolean shouldShowDetailsValidation() {
+        if (this.loading || this.details == null) {
+            return false;
+        }
+        String currentName = this.nameBox.getValue().trim();
+        return !currentName.isEmpty() && currentName.length() < 3;
+    }
+
+    private final class DetailsTab extends link.sharedworld.versioned.VersionedTab {
+        @Override
+        public Component getTabTitle() {
+            return Component.translatable("screen.sharedworld.tab_details");
+        }
+
+        @Override
+        protected Component sharedworldTabExtraNarration() {
+            return this.getTabTitle();
+        }
+
+        @Override
+        public void visitChildren(Consumer<AbstractWidget> consumer) {
+            consumer.accept(EditSharedWorldScreen.this.nameBox);
+            consumer.accept(EditSharedWorldScreen.this.motdBox);
+            consumer.accept(EditSharedWorldScreen.this.replaceWorldButton);
+        }
+
+        @Override
+        public void doLayout(ScreenRectangle area) {
+            // Compact column: the preview card is bottom-anchored, so at the 240px
+            // minimum GUI height the Replace button must still clear its top edge.
+            int left = area.left() + 38;
+            EditSharedWorldScreen.this.nameBox.setPosition(left, area.top() + 20);
+            EditSharedWorldScreen.this.nameBox.setWidth(Math.min(190, area.width() - 140));
+            EditSharedWorldScreen.this.motdBox.setPosition(left, area.top() + 68);
+            EditSharedWorldScreen.this.motdBox.setWidth(Math.min(190, area.width() - 140));
+            EditSharedWorldScreen.this.replaceWorldButton.setPosition(left, area.top() + 94);
+            EditSharedWorldScreen.this.replaceWorldButton.setWidth(Math.min(190, area.width() - 140));
+        }
+    }
+
+    private final class SettingsTab extends link.sharedworld.versioned.VersionedTab {
+        @Override
+        public Component getTabTitle() {
+            return Component.translatable("screen.sharedworld.tab_settings");
+        }
+
+        @Override
+        protected Component sharedworldTabExtraNarration() {
+            return this.getTabTitle();
+        }
+
+        @Override
+        public void visitChildren(Consumer<AbstractWidget> consumer) {
+            EditSharedWorldScreen.this.settingsForm.visitWidgets(consumer);
+        }
+
+        @Override
+        public void doLayout(ScreenRectangle area) {
+            EditSharedWorldScreen.this.settingsForm.layout(area);
+        }
+    }
+
+    private final class BackupsTab extends link.sharedworld.versioned.VersionedTab {
+        @Override
+        public Component getTabTitle() {
+            return Component.translatable("screen.sharedworld.tab_backups");
+        }
+
+        @Override
+        protected Component sharedworldTabExtraNarration() {
+            return this.getTabTitle();
+        }
+
+        @Override
+        public void visitChildren(Consumer<AbstractWidget> consumer) {
+            this.sharedworldVisitListChild(consumer, EditSharedWorldScreen.this.snapshotList);
+            consumer.accept(EditSharedWorldScreen.this.selectAllBackupsButton);
+        }
+
+        @Override
+        public void doLayout(ScreenRectangle area) {
+            EditSharedWorldScreen.this.layoutBrowserLists();
+            // Bottom-left of the details panel, above the footer.
+            EditSharedWorldScreen.this.selectAllBackupsButton.setPosition(area.left() + 214, area.top() + area.height() - 46);
+        }
+    }
+
+    private final class MembersTab extends link.sharedworld.versioned.VersionedTab {
+        @Override
+        public Component getTabTitle() {
+            return Component.translatable("screen.sharedworld.tab_members");
+        }
+
+        @Override
+        protected Component sharedworldTabExtraNarration() {
+            return this.getTabTitle();
+        }
+
+        @Override
+        public void visitChildren(Consumer<AbstractWidget> consumer) {
+            this.sharedworldVisitListChild(consumer, EditSharedWorldScreen.this.memberList);
+        }
+
+        @Override
+        public void doLayout(ScreenRectangle area) {
+            EditSharedWorldScreen.this.layoutBrowserLists();
+        }
+    }
+
+    private final class StorageTab extends link.sharedworld.versioned.VersionedTab {
+        @Override
+        public Component getTabTitle() {
+            return Component.translatable("screen.sharedworld.tab_storage");
+        }
+
+        @Override
+        protected Component sharedworldTabExtraNarration() {
+            return this.getTabTitle();
+        }
+
+        @Override
+        public void visitChildren(Consumer<AbstractWidget> consumer) {
+        }
+
+        @Override
+        public void doLayout(ScreenRectangle area) {
+        }
+    }
+}

@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "package": "link.sharedworld.mixin.versioned",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ChatComponentMixin",
+    "ChunkStorageWorkerAccessor",
+    "DisconnectedScreenReasonAccessor",
+    "EntityStorageAccessor",
+    "MinecraftDisconnectMixin",
+    "MinecraftServerHostPermissionMixin",
+    "MultiplayerScreenMixin",
+    "PersistentEntitySectionManagerAccessor",
+    "ServerLevelEntityManagerAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

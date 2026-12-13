@@ -1,0 +1,27 @@
+{
+  "required": true,
+  "package": "link.sharedworld.mixin",
+  "plugin": "link.sharedworld.mixin.SharedWorldMixinConfigPlugin",
+  "compatibilityLevel": "${mixinCompatibilityLevel}",
+  "client": [
+    "DisconnectedScreenMixin",
+    "E4mcQuiclimeSessionMixin",
+    "E4mcSingleplayerOwnerCompatIntermediaryMixin",
+    "E4mcSingleplayerOwnerCompatNamedMixin",
+    "IntegratedServerForcedGameTypeMixin",
+    "ServerboundKeyPacketCompatMixin",
+    "VanillaBanCommandInterceptMixin",
+    "VanillaWhitelistCommandInterceptMixin",
+    "XaeroMinimapContainerMixin",
+    "XaeroMinimapWorldNodeMixin",
+    "XaeroWorldMapRootIdMixin",
+    "XaeroPlusDataFolderMixin",
+    "VoxelMapHostNameMixin",
+    "VoxelMapServerIdentityMixin",
+    "BobbyWorldNameMixin",
+    "VoxyStoragePathMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
