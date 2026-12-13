@@ -1,0 +1,81 @@
+name: Import independent self-hosted engine
+on:
+  push:
+    branches: [main]
+    paths:
+      - bootstrap/import.py
+      - .github/workflows/import-engine.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: independent-engine-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.publish.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned public source, no upstream workflows
+        run: |
+          set -euo pipefail
+          if test -d packages; then echo "Source already imported"; exit 0; fi
+          git init "$RUNNER_TEMP/twp-source"
+          git -C "$RUNNER_TEMP/twp-source" remote add origin https://github.com/andreadada/sharedworld-p2p.git
+          git -C "$RUNNER_TEMP/twp-source" fetch --depth 1 origin 07cceddb4aad456e97c886741832ca262fa6e47d
+          git -C "$RUNNER_TEMP/twp-source" checkout --detach FETCH_HEAD
+          python3 bootstrap/import.py "$RUNNER_TEMP/twp-source" "$GITHUB_WORKSPACE"
+      - name: Publish reviewed import snapshot
+        id: publish
+        run: |
+          set -euo pipefail
+          test -d packages/server
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f packages gradle gradlew gradlew.bat Dockerfile scripts/probe-mapping-jars.py .gitignore .dockerignore LICENSE UPSTREAM.md IMPORT_REPORT.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Import pinned MIT engine with independent identity and local-only runtime"
+            git push origin HEAD:main
+          fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  rust:
+    needs: import
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.import.outputs.revision }}
+          persist-credentials: false
+      - name: Compile and test filesystem
+        working-directory: packages/server
+        run: |
+          cargo check --locked -p swcore
+          cargo test --locked -p sw-core --lib storage::fs
+  forge:
+    needs: import
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.import.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Forge 1.20.1 development snapshot
+        working-directory: packages/fabric/forge
+        run: |
+          bash gradlew --no-daemon -PsharedworldMcBucket=1.20.1 -PsharedworldSkipDevHelperRuntime=true build -x test

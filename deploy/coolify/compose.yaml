@@ -1,0 +1,17 @@
+services:
+  twoweeksphase:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    environment:
+      SW_PUBLIC_BASE_URL: ${SW_PUBLIC_BASE_URL:?Set your public HTTPS URL}
+      SW_ACTIVE_STORAGE_PROVIDER: r2
+      SW_S3_LINK_ENABLED: "false"
+      SW_MAX_ACTIVE_WORLDS: ${SW_MAX_ACTIVE_WORLDS:-20}
+    expose:
+      - "8787"
+    volumes:
+      - twoweeksphase-data:/data
+    restart: unless-stopped
+volumes:
+  twoweeksphase-data:
