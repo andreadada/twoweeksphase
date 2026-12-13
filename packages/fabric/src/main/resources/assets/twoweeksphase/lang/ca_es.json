@@ -403,5 +403,11 @@
   "screen.sharedworld.recovery_result": "Copiats: %s, existents o omesos: %s. Es conserven els originals.",
   "screen.sharedworld.recovery_empty": "No s’han trobat carpetes anteriors coincidents.",
   "screen.sharedworld.recovery_failed": "No s’ha pogut completar la recuperació. Es conserven els originals. Consulta latest.log.",
-  "screen.sharedworld.local_storage_only": "Emmagatzematge gestionat pel servidor seleccionat."
+  "screen.sharedworld.local_storage_only": "Emmagatzematge gestionat pel servidor seleccionat.",
+  "screen.twoweeksphase.web_link": "Enllaça el compte web",
+  "screen.twoweeksphase.web_code": "Codi temporal",
+  "screen.twoweeksphase.web_sending": "Enviant…",
+  "screen.twoweeksphase.web_success": "Sol·licitud acceptada. Confirma el compte al navegador.",
+  "screen.twoweeksphase.web_failed": "No s'ha pogut enllaçar o el servidor no ho admet.",
+  "screen.twoweeksphase.web_explain": "Enganxa un codi de la consola web de confiança d'aquest servidor."
 }

@@ -403,5 +403,11 @@
   "screen.sharedworld.recovery_result": "Copiados: %s, existentes u omitidos: %s. Se conservan los originales.",
   "screen.sharedworld.recovery_empty": "No se encontraron carpetas anteriores coincidentes.",
   "screen.sharedworld.recovery_failed": "No se pudo completar la recuperación. Se conservan los originales. Consulta latest.log.",
-  "screen.sharedworld.local_storage_only": "Almacenamiento gestionado por el servidor seleccionado."
+  "screen.sharedworld.local_storage_only": "Almacenamiento gestionado por el servidor seleccionado.",
+  "screen.twoweeksphase.web_link": "Vincular cuenta web",
+  "screen.twoweeksphase.web_code": "Código temporal",
+  "screen.twoweeksphase.web_sending": "Enviando…",
+  "screen.twoweeksphase.web_success": "Solicitud aceptada. Confirma la cuenta en el navegador.",
+  "screen.twoweeksphase.web_failed": "No se pudo vincular o el servidor no lo admite.",
+  "screen.twoweeksphase.web_explain": "Pega un código de la consola web de confianza de este servidor."
 }

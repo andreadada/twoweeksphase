@@ -70,6 +70,7 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
     private Button chatAddressButton;
     private Button successBannerButton;
     private Button recoverMapsButton;
+    private Button webLinkButton;
     private String savedApiEndpoint;
     /** Last value persisted to the local config store ("" = none). */
     private String savedCustomJoinAddress = "";
@@ -130,6 +131,10 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
                 link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, new XaeroRecoveryScreen(this, selected.id(), selected.name()));
             }
         }).width(240).build();
+
+        this.webLinkButton = Button.builder(Component.translatable("screen.twoweeksphase.web_link"), button -> {
+            link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, new WebLinkScreen(this));
+        }).width(200).build();
 
         this.tabNavigationBar = link.sharedworld.versioned.TabBarCompat.create(this.tabManager, this.width, this.storageTab, this.advancedTab, this.clientTab);
         this.addRenderableWidget(this.tabNavigationBar);
@@ -568,6 +573,7 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
             consumer.accept(SettingsScreen.this.chatAddressButton);
             consumer.accept(SettingsScreen.this.successBannerButton);
             consumer.accept(SettingsScreen.this.recoverMapsButton);
+            consumer.accept(SettingsScreen.this.webLinkButton);
         }
 
         @Override
@@ -586,6 +592,8 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
             SettingsScreen.this.successBannerButton.setPosition(left, area.top() + 96);
             SettingsScreen.this.recoverMapsButton.setWidth(Math.max(1, width / 2 - 2));
             SettingsScreen.this.recoverMapsButton.setPosition(left + width / 2 + 2, area.top() + 96);
+            SettingsScreen.this.webLinkButton.setWidth(width);
+            SettingsScreen.this.webLinkButton.setPosition(left, area.top() + 120);
         }
     }
 

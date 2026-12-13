@@ -262,6 +262,21 @@ public final class SharedWorldApiClient {
         return request("POST", "/storage/link-sessions/" + sessionId + "/cancel", Map.of(), StorageLinkSessionDto.class, true);
     }
 
+    /** Optional web-console extension. No external origin or cloud provider is used.
+     * Only the configured HTTPS backend receives an explicit one-time code. */
+    public void linkWebAccount(String code) throws IOException, InterruptedException {
+        URI endpoint = URI.create(this.baseUrl);
+        if (!"https".equalsIgnoreCase(endpoint.getScheme()) || endpoint.getHost() == null
+                || endpoint.getUserInfo() != null || endpoint.getQuery() != null || endpoint.getFragment() != null) {
+            throw new IOException("Web linking requires a trusted HTTPS backend.");
+        }
+        if (code == null || !code.matches("[0-9a-f]{64}")) throw new IOException("Invalid pairing code.");
+        var response = request("POST", "/auth/web-link", Map.of("code", code), WebLinkResult.class, true);
+        if (response == null || !response.claimed()) throw new IOException("Pairing not acknowledged.");
+    }
+
+    private record WebLinkResult(boolean claimed) {}
+
     public void deleteWorld(String worldId) throws IOException, InterruptedException {
         request("DELETE", "/worlds/" + worldId, null, null, true);
     }

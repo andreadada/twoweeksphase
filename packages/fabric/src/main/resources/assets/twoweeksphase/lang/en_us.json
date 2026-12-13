@@ -403,5 +403,11 @@
   "screen.sharedworld.recovery_result": "Copied: %s, existing or skipped: %s. Original files kept.",
   "screen.sharedworld.recovery_empty": "No matching old folders found.",
   "screen.sharedworld.recovery_failed": "Recovery could not finish. Originals were kept. Check latest.log.",
-  "screen.sharedworld.local_storage_only": "Storage managed by the selected server."
+  "screen.sharedworld.local_storage_only": "Storage managed by the selected server.",
+  "screen.twoweeksphase.web_link": "Link web account",
+  "screen.twoweeksphase.web_code": "Temporary code",
+  "screen.twoweeksphase.web_sending": "Sending…",
+  "screen.twoweeksphase.web_success": "Claim accepted. Confirm the account in your browser.",
+  "screen.twoweeksphase.web_failed": "Link failed or unsupported by this backend. Refresh your browser code.",
+  "screen.twoweeksphase.web_explain": "Paste a code from the trusted web console for this backend."
 }

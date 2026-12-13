@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class SharedWorldExportFlowTest {
     @TempDir
@@ -56,6 +57,33 @@ final class SharedWorldExportFlowTest {
         assertTrue(Files.exists(target.resolve("playerdata/00000000-0000-0000-0000-000000000002.dat")));
         assertFalse(Files.exists(target.resolve("session.lock")));
         assertFalse(Files.exists(target.resolve("level.dat_old")));
+    }
+
+    @Test
+    void neverOverwritesAnExistingSave() throws Exception {
+        Path source = Files.createDirectories(tempDir.resolve("source"));
+        Files.writeString(source.resolve("level.dat"), "new");
+        Path existing = Files.createDirectories(tempDir.resolve("saves/World"));
+        Files.writeString(existing.resolve("level.dat"), "original");
+        assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> SharedWorldExportFlow.copyWorld(source, existing));
+        assertEquals("original", Files.readString(existing.resolve("level.dat")));
+        assertEquals("World (2)", SharedWorldExportFlow.reserveFolder(existing.getParent(), "World").getFileName().toString());
+        assertEquals("World (3)", SharedWorldExportFlow.reserveFolder(existing.getParent(), "World").getFileName().toString());
+        assertEquals("_CON", SharedWorldExportFlow.sanitizeFolderName("CON"));
+    }
+
+    @Test
+    void refusesLinksToExternalFiles() throws Exception {
+        Path source = Files.createDirectories(tempDir.resolve("source"));
+        Path secret = Files.writeString(tempDir.resolve("outside"), "private");
+        try { Files.createSymbolicLink(source.resolve("outside-link"), secret); }
+        catch (UnsupportedOperationException | java.io.IOException | SecurityException unavailable) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symlinks unavailable");
+        }
+        Path target = tempDir.resolve("export");
+        assertThrows(java.io.IOException.class, () -> SharedWorldExportFlow.copyWorld(source, target));
+        assertFalse(Files.exists(target));
+        assertEquals("private", Files.readString(secret));
     }
 
     @Test

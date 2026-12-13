@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.LinkOption;
+import java.nio.file.FileAlreadyExistsException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
@@ -34,11 +36,12 @@ final class SharedWorldExportFlow {
         Path worldDirectory = this.syncAccess.ensureSynchronizedWorkingCopy(worldId, playerUuid, progress -> {
         });
 
-        String folderName = uniqueFolderName(this.savesDirectory, sanitizeFolderName(worldName));
-        Path target = this.savesDirectory.resolve(folderName);
+        // Reserve a new directory atomically. Never clean up an existing save.
+        Path target = reserveFolder(this.savesDirectory, sanitizeFolderName(worldName));
+        String folderName = target.getFileName().toString();
         try {
             progressSink.updateIndeterminate(Component.translatable("screen.sharedworld.export_progress_copying"), "export_copy");
-            copyWorld(worldDirectory, target);
+            copyIntoReservedWorld(worldDirectory, target);
             rewriteLevelName(target.resolve("level.dat"), folderName);
         } catch (Exception exception) {
             link.sharedworld.sync.WorldSyncSupport.deleteRecursivelyQuietly(target);
@@ -51,27 +54,54 @@ final class SharedWorldExportFlow {
         String cleaned = worldName == null ? "" : worldName.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
         // Windows also refuses names ending in dots.
         cleaned = cleaned.replaceAll("\\.+$", "").trim();
+        cleaned = cleaned.replaceAll("[\\p{Cntrl}]", "_");
+        if (cleaned.matches("(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$")) cleaned = "_" + cleaned;
         return cleaned.isBlank() ? "SharedWorld Export" : cleaned;
     }
 
     static String uniqueFolderName(Path savesDirectory, String base) {
-        if (!Files.exists(savesDirectory.resolve(base))) {
+        if (!Files.exists(savesDirectory.resolve(base), LinkOption.NOFOLLOW_LINKS)) {
             return base;
         }
         for (int suffix = 2; ; suffix++) {
             String candidate = base + " (" + suffix + ")";
-            if (!Files.exists(savesDirectory.resolve(candidate))) {
+            if (!Files.exists(savesDirectory.resolve(candidate), LinkOption.NOFOLLOW_LINKS)) {
                 return candidate;
             }
         }
     }
 
+    static Path reserveFolder(Path saves, String base) throws IOException {
+        Files.createDirectories(saves);
+        for (int suffix = 1; suffix <= 10000; suffix++) {
+            Path candidate = saves.resolve(suffix == 1 ? base : base + " (" + suffix + ")");
+            try { return Files.createDirectory(candidate); }
+            catch (FileAlreadyExistsException collision) { /* retry, never overwrite */ }
+        }
+        throw new IOException("No free export folder.");
+    }
+
     static void copyWorld(Path source, Path target) throws IOException {
+        Files.createDirectories(target.toAbsolutePath().getParent());
+        Files.createDirectory(target);
+        try { copyIntoReservedWorld(source, target); }
+        catch (IOException | RuntimeException error) {
+            link.sharedworld.sync.WorldSyncSupport.deleteRecursivelyQuietly(target);
+            throw error;
+        }
+    }
+
+    private static void copyIntoReservedWorld(Path source, Path target) throws IOException {
+        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(source)) {
+            throw new IOException("Invalid export source.");
+        }
+        if (target.toRealPath().startsWith(source.toRealPath())) {
+            throw new IOException("Export target is inside the source.");
+        }
         List<Path> paths;
         try (Stream<Path> stream = Files.walk(source)) {
             paths = stream.sorted(Comparator.naturalOrder()).toList();
         }
-        Files.createDirectories(target);
         for (Path path : paths) {
             if (Thread.currentThread().isInterrupted()) {
                 // Cancel support: a large world copy must notice the interrupt
@@ -82,18 +112,21 @@ final class SharedWorldExportFlow {
             if (relative.toString().isBlank()) {
                 continue;
             }
-            if (Files.isRegularFile(path) && WorldCanonicalizer.isLocalOnlyFileName(path.getFileName().toString())) {
+            if (Files.isSymbolicLink(path)) throw new IOException("Symbolic links are not allowed in exports.");
+            if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && WorldCanonicalizer.isLocalOnlyFileName(path.getFileName().toString())) {
                 continue;
             }
             Path destination = target.resolve(relative.toString());
-            if (Files.isDirectory(path)) {
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                 Files.createDirectories(destination);
                 continue;
             }
             if (destination.getParent() != null) {
                 Files.createDirectories(destination.getParent());
             }
-            Files.copy(path, destination, StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Unsupported export file.");
+            Files.copy(path, destination, StandardCopyOption.COPY_ATTRIBUTES, LinkOption.NOFOLLOW_LINKS);
+            if (Files.isSymbolicLink(destination)) throw new IOException("Symbolic links are not allowed in exports.");
         }
     }
 
