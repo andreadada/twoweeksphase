@@ -18,7 +18,7 @@ use crate::error::{json_response, ok_json, ApiResult};
 use crate::state::AppState;
 
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/storage/account", get(account))
+    Router::new().route("/storage/account", get(local_account))
 }
 
 #[cfg(feature = "testkit")]
@@ -30,6 +30,21 @@ pub fn legacy_test_routes() -> Router<Arc<AppState>> {
         .route("/storage/link-sessions/{sessionId}", get(get_link))
         .route("/storage/google/callback", get(google_callback))
         .route("/storage/s3/link", get(s3_link_form).post(s3_link_submit))
+}
+
+async fn local_account(
+    Auth(_ctx): Auth,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Response> {
+    if q.get("provider").is_some_and(|p| p != "r2") {
+        return Err(sw_core::HttpError::new(400, "external_storage_disabled", "Use server-managed storage.").into());
+    }
+    Ok(ok_json(&StorageAccountSummary {
+        linked: false,
+        provider: StorageProviderType::R2,
+        email: None,
+        healthy: true,
+    }))
 }
 
 fn provider_param(q: &HashMap<String, String>) -> Option<StorageProviderType> {

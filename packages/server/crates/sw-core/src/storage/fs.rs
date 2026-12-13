@@ -22,9 +22,13 @@ impl FsStorageProvider {
     }
 
     fn path_for(&self, storage_key: &str) -> HttpResult<PathBuf> {
-        if storage_key.is_empty()
-            || storage_key.split('/').any(|seg| seg == ".." || seg.is_empty())
-            || storage_key.starts_with('/')
+        // A portable relative object key; no traversal or reserved temporary/metadata names.
+        if storage_key.is_empty() || storage_key.len() > 900
+            || storage_key.split('/').any(|seg| {
+                seg.is_empty() || seg == "." || seg == ".."
+                    || seg.ends_with(".ctype") || seg.starts_with(".twp-tmp-")
+                    || !seg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            })
         {
             return Err(HttpError::new(400, "invalid_storage_key", "Storage key is not valid."));
         }
@@ -64,20 +68,46 @@ impl StorageProvider for FsStorageProvider {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(Self::io)?;
         }
-        let tmp = path.with_extension("swtmp");
-        let mut file = tokio::fs::File::create(&tmp).await.map_err(Self::io)?;
-        match body {
-            PutBody::Bytes(b) => file.write_all(&b).await.map_err(Self::io)?,
-            PutBody::Stream { mut stream, .. } => {
-                use futures::StreamExt;
-                while let Some(chunk) = stream.next().await {
-                    file.write_all(&chunk.map_err(Self::io)?).await.map_err(Self::io)?;
+        // Each writer gets its own temporary file. Publish only a complete body.
+        let tmp = path.with_file_name(format!(".twp-tmp-{}", uuid::Uuid::new_v4()));
+        let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true)
+            .open(&tmp).await.map_err(Self::io)?;
+        let result: HttpResult<()> = async {
+            let expected = body.len();
+            let mut written = 0i64;
+            match body {
+                PutBody::Bytes(b) => {
+                    file.write_all(&b).await.map_err(Self::io)?;
+                    written = b.len() as i64;
+                }
+                PutBody::Stream { mut stream, .. } => {
+                    use futures::StreamExt;
+                    while let Some(chunk) = stream.next().await {
+                        let chunk = chunk.map_err(Self::io)?;
+                        written = written.checked_add(chunk.len() as i64)
+                            .ok_or_else(|| HttpError::new(400, "invalid_blob_length", "Blob is too large."))?;
+                        if expected.is_some_and(|len| written > len) {
+                            return Err(HttpError::new(400, "invalid_blob_length", "Upload length does not match."));
+                        }
+                        file.write_all(&chunk).await.map_err(Self::io)?;
+                    }
                 }
             }
-        }
-        file.flush().await.map_err(Self::io)?;
+            if expected.is_some_and(|len| written != len) {
+                return Err(HttpError::new(400, "invalid_blob_length", "Upload length does not match."));
+            }
+            file.sync_all().await.map_err(Self::io)?;
+            Ok(())
+        }.await;
         drop(file);
-        tokio::fs::rename(&tmp, &path).await.map_err(Self::io)?;
+        if let Err(error) = result {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(error);
+        }
+        if let Err(error) = tokio::fs::rename(&tmp, &path).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(Self::io(error));
+        }
         tokio::fs::write(Self::meta_path(&path), content_type).await.map_err(Self::io)?;
         Ok(())
     }
@@ -150,5 +180,32 @@ impl FsStorageProvider {
             Some(blob) => Ok(Some(blob.into_bytes().await?)),
             None => Ok(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn binding() -> StorageBinding {
+        StorageBinding { provider: StorageProviderType::R2, storage_account_id: None }
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_keys_and_incomplete_uploads() {
+        let root = tempfile::tempdir().unwrap();
+        let fs = FsStorageProvider::new(root.path());
+        for key in ["", "/absolute", "a/../b", "a/./b", "a//b", "C:/file", "a\\b", "a.ctype", ".twp-tmp-x"] {
+            assert!(fs.exists(&binding(), key).await.is_err(), "{key}");
+        }
+        let key = "packs/test.pack";
+        fs.put(&binding(), key, PutBody::Bytes(Bytes::from_static(b"good")), "application/octet-stream").await.unwrap();
+        let body = PutBody::Stream {
+            stream: Box::pin(futures::stream::iter(vec![Ok(Bytes::from_static(b"x"))])),
+            len: Some(5),
+        };
+        assert_eq!(fs.put(&binding(), key, body, "application/octet-stream").await.unwrap_err().code, "invalid_blob_length");
+        assert_eq!(fs.read_all(key).await.unwrap().unwrap(), Bytes::from_static(b"good"));
+        let entries = std::fs::read_dir(root.path().join("packs")).unwrap().count();
+        assert_eq!(entries, 2, "failed writes must not leave a temporary file");
     }
 }

@@ -213,7 +213,7 @@ async fn main() -> anyhow::Result<()> {
     let db_path = match args.db.as_deref() {
         Some(":memory:") => None,
         Some(p) => Some(PathBuf::from(p)),
-        None => Some(PathBuf::from("./sharedworld.db")),
+        None => Some(PathBuf::from("./twoweeksphase.db")),
     };
     let opts = BootOptions {
         config: config.clone(),

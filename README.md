@@ -9,3 +9,5 @@ The internal R2 wire identifier still means filesystem storage, and legacy provi
 - [Self-hosting instructions](docs/SELF-HOSTING.md)
 - [Separation checklist](docs/SEPARATION.md)
 - Original MIT notices in LICENSE; source provenance in UPSTREAM.md after import.
+
+Production bootstrap now instantiates the filesystem provider directly (or an explicit operator-supplied extension), not a multi-provider router. Legacy implementations remain for test compatibility and are not removed from source yet. New local blob writes validate the key and declared length, use distinct temporary files and publish only completed bodies.

@@ -1,0 +1,68 @@
+name: Two Weeks Phase validation
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: twp-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check production engine and local storage
+        working-directory: packages/server
+        run: |
+          cargo check --locked -p swcore -p swctl
+          cargo test --locked -p sw-core --lib storage::fs
+  loader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {loader: Forge, bucket: '1.20.1', dir: packages/fabric/forge, java: '21'}
+          - {loader: Fabric, bucket: '1.20.1', dir: packages/fabric, java: '21'}
+          - {loader: Fabric, bucket: '1.21.1', dir: packages/fabric, java: '21'}
+          - {loader: Fabric, bucket: '1.21.6', dir: packages/fabric, java: '21'}
+          - {loader: Fabric, bucket: '1.21.9', dir: packages/fabric, java: '21'}
+          - {loader: Fabric, bucket: '1.21.11', dir: packages/fabric, java: '21'}
+          - {loader: NeoForge, bucket: '1.21.1', dir: packages/fabric/neoforge, java: '21'}
+          - {loader: NeoForge, bucket: '1.21.6', dir: packages/fabric/neoforge, java: '21'}
+          - {loader: NeoForge, bucket: '1.21.9', dir: packages/fabric/neoforge, java: '21'}
+          - {loader: NeoForge, bucket: '1.21.11', dir: packages/fabric/neoforge, java: '21'}
+          - {loader: Fabric, bucket: '26.1', dir: packages/fabric/modern, java: '25'}
+          - {loader: Fabric, bucket: '26.2', dir: packages/fabric/modern, java: '25'}
+          - {loader: Fabric, bucket: '26.3', dir: packages/fabric/modern, java: '25'}
+    name: ${{ matrix.loader }} ${{ matrix.bucket }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build development JAR
+        working-directory: ${{ matrix.dir }}
+        env:
+          MC_BUCKET: ${{ matrix.bucket }}
+        run: |
+          if [ -f ./gradlew ]; then wrapper=./gradlew; else wrapper=../../gradlew; fi
+          bash "$wrapper" --no-daemon "-PsharedworldMcBucket=$MC_BUCKET" -PsharedworldSkipDevHelperRuntime=true build -x test
+      - name: Targeted local synchronization regression tests
+        if: matrix.loader == 'Forge'
+        working-directory: ${{ matrix.dir }}
+        run: |
+          bash gradlew --no-daemon -PsharedworldMcBucket=1.20.1 -PsharedworldSkipDevHelperRuntime=true test --tests 'link.sharedworld.sync.SharedWorldPackTest' --tests 'link.sharedworld.sync.SafeWorldPathTest' --tests 'link.sharedworld.sync.ArtifactDeltaEngine*Test' --tests 'link.sharedworld.sync.VerifiedPackCacheTest' --tests 'link.sharedworld.integration.JoinTargetValidationTest'

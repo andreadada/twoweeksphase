@@ -7,3 +7,5 @@
 - [ ] Rebrand all remaining public user-facing identifiers, resource paths, logo and release distribution. Internal class names can be renamed in a separately tested mechanical pass.
 - [ ] Compile and test supported Fabric, Forge and NeoForge targets, full Rust local-only suite, recovery, authorization and two actual Minecraft clients across separate networks.
 - [ ] Update private materializer/overlay and engine pin only after both repositories pass. No production release or billing until the private service gates pass.
+
+The production bootstrap has been reduced to one local provider plus the existing injected-provider boundary. The physical removal of legacy source and test harnesses remains a separate release gate. New persistent CI checks supported loader builds and local filesystem regression tests.

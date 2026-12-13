@@ -65,18 +65,18 @@ pub async fn build_inner(
             .await?;
         }
     }
-    let http = reqwest::Client::builder().user_agent("sharedworld-server").build().expect("reqwest client");
     let mut fs: Option<Arc<FsStorageProvider>> = None;
     let provider: Arc<dyn StorageProvider> = match provider_override {
         Some(p) => p,
         None => {
-            // The router serves every provider; ACTIVE_STORAGE_PROVIDER only
-            // sets the default for new unlinked worlds.
-            let router = sw_core::storage::create_storage_provider(&opts.config, &repo, http.clone());
-            if opts.config.active_storage_provider == sw_contracts::StorageProviderType::R2 {
-                fs = Some(router.fs_provider());
-            }
-            router
+            // A self-hosted instance has exactly one local blob store.
+            // Managed editions can supply an operator-controlled provider_override.
+            // Legacy mock providers are constructed only by the explicit test harness.
+            let local = Arc::new(FsStorageProvider::new(
+                opts.config.fs_blob_root.clone().unwrap_or_else(|| std::path::PathBuf::from("./blobs")),
+            ));
+            fs = Some(local.clone());
+            local
         }
     };
     let realtime = if opts.start_realtime_loops {
