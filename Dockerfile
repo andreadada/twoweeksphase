@@ -23,7 +23,7 @@ RUN chmod 0755 /usr/local/lib/twp && chmod 0644 /usr/local/lib/twp/local_backup.
 WORKDIR /data
 ENV SW_LISTEN=0.0.0.0:8787 SW_METRICS_LISTEN=127.0.0.1:9464 SW_DB_PATH=/data/twoweeksphase.db SW_FS_BLOB_ROOT=/data/blobs SW_LOG_JSON=true
 USER sharedworld
-RUN python3 -c "from pathlib import Path; [compile(p.read_bytes(), str(p), 'exec') for p in (Path('/usr/local/lib/twp') / name for name in ["local_backup.py"])]"
+RUN python3 -c 'from pathlib import Path; [compile(p.read_bytes(), str(p), "exec") for p in (Path("/usr/local/lib/twp") / name for name in ["local_backup.py"])]'
 EXPOSE 8787
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD curl -fsS http://127.0.0.1:9464/healthz || exit 1
