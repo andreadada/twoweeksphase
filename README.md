@@ -1,5 +1,11 @@
 # Two Weeks Phase
 
+**NOT AN OFFICIAL MINECRAFT SERVICE. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
+
+The mod and self-hosted backend are free. No paid license or managed-cloud account is needed to use their functionality. Optional web account linking identifies a player to their configured server; it does not verify purchases or unlock paid in-game features. A separate proposed managed service is not part of this distribution.
+
+Minecraft [EULA](https://www.minecraft.net/en-us/eula) and [Usage Guidelines](https://www.minecraft.net/en-us/usage-guidelines) apply independently of the MIT source license.
+
 Independent Minecraft world-sharing project derived from SharedWorld under MIT. This repository is the public mod, Rust synchronization engine and self-hosted server. The private website and managed service are maintained separately in andreadada/twoweeksphase-site.
 
 **Development, not ready for release.** This repository starts from a pinned, filtered upstream source import. The initial local-only distribution removes the old Worker deployment and upstream website, uses a new mod identity (`twoweeksphase`), defaults to a loopback API until the operator configures their own trusted HTTPS URL, and disables external storage linking on the production Rust server. No existing customer migration is required. Do not mount an old data volume.
