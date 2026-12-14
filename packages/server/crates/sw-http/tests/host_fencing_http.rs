@@ -175,8 +175,18 @@ async fn simultaneous_takeover_mints_only_one_new_authority_and_fences_old_host(
         assert!((400..500).contains(&response.0), "{route}: {}", response.1);
         assert_eq!(response.1["error"], "host_not_active", "{route}");
     }
-    assert_denied(server.world_post(&world, "release-host", &owner, release(&old, false)).await);
+    // The old epoch was already released cleanly; the backend intentionally
+    // accepts a replay as a no-op even while the next epoch is live. It must
+    // never retire the new host or introduce an unclean-shutdown warning.
+    let before_replay = server.runtime(&world, winner).await;
+    assert_ok(server.world_post(&world, "release-host", &owner, release(&old, false)).await);
     let current = server.runtime(&world, winner).await;
+    assert_eq!(current["runtimeEpoch"], before_replay["runtimeEpoch"]);
+    assert_eq!(current["hostUuid"], before_replay["hostUuid"]);
+    assert_eq!(current["uncleanShutdownWarning"], before_replay["uncleanShutdownWarning"]);
+    assert!(current["uncleanShutdownWarning"].is_null());
+    // Replayed release did not invalidate the winner's token either.
+    assert_ok(server.world_post(&world, "heartbeat", winner, heartbeat(assignment, "new.example:25565")).await);
     assert_eq!(current["runtimeEpoch"], assignment["runtimeEpoch"]);
     assert_eq!(current["hostUuid"], assignment["playerUuid"]);
     assert_eq!(current["phase"], "host-live");
