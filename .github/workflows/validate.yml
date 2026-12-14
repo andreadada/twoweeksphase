@@ -69,4 +69,4 @@ jobs:
         if: matrix.loader == 'Forge'
         working-directory: ${{ matrix.dir }}
         run: |
-          bash gradlew --no-daemon -PsharedworldMcBucket=1.20.1 -PsharedworldSkipDevHelperRuntime=true test --tests 'link.sharedworld.sync.SharedWorldPackTest' --tests 'link.sharedworld.sync.SafeWorldPathTest' --tests 'link.sharedworld.sync.ArtifactDeltaEngine*Test' --tests 'link.sharedworld.sync.VerifiedPackCacheTest' --tests 'link.sharedworld.integration.JoinTargetValidationTest'
+          bash gradlew --no-daemon -PsharedworldMcBucket=1.20.1 -PsharedworldSkipDevHelperRuntime=true test --tests 'link.sharedworld.sync.SharedWorldPackTest' --tests 'link.sharedworld.sync.SafeWorldPathTest' --tests 'link.sharedworld.sync.ArtifactDeltaEngine*Test' --tests 'link.sharedworld.sync.VerifiedPackCacheTest' --tests 'link.sharedworld.integration.JoinTargetValidationTest' --tests 'link.sharedworld.screen.CreateWizardModelTest' --tests 'link.sharedworld.screen.SharedWorldCreateFlowTest'

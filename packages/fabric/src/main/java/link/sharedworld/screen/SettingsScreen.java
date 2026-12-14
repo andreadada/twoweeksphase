@@ -3,7 +3,6 @@ package link.sharedworld.screen;
 import link.sharedworld.SharedWorldClient;
 import link.sharedworld.SharedWorldClientConfigStore;
 import link.sharedworld.SharedWorldText;
-import link.sharedworld.api.SharedWorldModels.StorageAccountSummaryDto;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -16,26 +15,14 @@ import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.network.chat.Component;
 
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static link.sharedworld.screen.EditScreenFormats.blankOr;
-import static link.sharedworld.util.Errors.rootCause;
 
-/**
- * Global, per-computer SharedWorld settings. The Storage tab manages the two
- * account-scoped storage links (Google Drive OAuth, S3 bucket form) plus full
- * data deletion; the Advanced tab holds the custom join address every member
- * may need when they end up hosting (worlds are edited per-world under Edit
- * world, but hosting reachability belongs to this machine).
- */
+/** Local account, connection and client settings. */
 public final class SettingsScreen extends link.sharedworld.versioned.VersionedScreen {
     private static final int FOOTER_HEIGHT = 36;
     private static final long SUCCESS_STATUS_TTL_MS = 7_000L;
-    /** Poll cadence + cap for the storage link flows (~5 min, server TTL is longer). */
-    private static final long RECONNECT_POLL_MS = 2_000L;
-    private static final int RECONNECT_POLL_LIMIT = 150;
-
     private final SharedWorldScreen parent;
     private final SharedWorldStatusBanner statusBanner = new SharedWorldStatusBanner();
     private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 0, FOOTER_HEIGHT);
@@ -43,20 +30,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
     private final StorageTab storageTab = new StorageTab();
     private final AdvancedTab advancedTab = new AdvancedTab();
     private final ClientTab clientTab = new ClientTab();
-
-    /** Google Drive: provider null on the wire; reconnecting a dead grant needs a forced-consent OAuth round. */
-    private final ProviderRow driveRow = new ProviderRow(null, true,
-            "screen.sharedworld.account_status_not_linked", "screen.sharedworld.account_status_linked", "screen.sharedworld.account_status_linked_unhealthy");
-    /** S3-compatible bucket: the link form, no consent step, no health distinction. */
-    private final ProviderRow s3Row = new ProviderRow("s3", false,
-            "screen.sharedworld.account_s3_status_not_linked", "screen.sharedworld.account_s3_status_linked", "screen.sharedworld.account_s3_status_linked");
-    private boolean accountCheckStarted;
-    private boolean accountCheckFinished;
-    private boolean reconnectInFlight;
-    /** Provider of the link flow in flight ("s3" or null = Google Drive), for the success banner. */
-    private String activeLinkProvider;
-    /** Bumped to orphan a running reconnect poll (screen left, retry pressed). */
-    private volatile int reconnectGeneration;
 
     private TabNavigationBar tabNavigationBar;
     private ScreenRectangle contentArea;
@@ -93,8 +66,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
                 .build());
         this.layout.visitWidgets(this::addRenderableWidget);
 
-        this.driveRow.buildButtons();
-        this.s3Row.buildButtons();
         this.deleteAllButton = Button.builder(Component.translatable("screen.sharedworld.account_delete_all"), button -> {
             link.sharedworld.versioned.ClientCompat.setScreen(this.minecraft, new DeleteAccountConfirmScreen(this));
         }).width(200).build();
@@ -142,7 +113,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
         this.updateButtons();
         this.repositionElements();
         this.tabNavigationBar.selectTab(0, false);
-        this.beginAccountCheckOnce();
     }
 
     @Override
@@ -179,7 +149,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
 
     @Override
     public void onClose() {
-        this.reconnectGeneration++;
         // Returning to a live parent revives whatever widget was focused when
         // we left (the Settings button would keep its outline).
         link.sharedworld.versioned.GuiCompat.clearFocus(this.parent);
@@ -189,7 +158,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
 
     @Override
     public void removed() {
-        this.reconnectGeneration++;
         super.removed();
     }
 
@@ -217,9 +185,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
             return;
         }
         this.lastTab = currentTab;
-        // A pending "Confirm?" should not survive a tab hop.
-        this.driveRow.unlinkArmed = false;
-        this.s3Row.unlinkArmed = false;
         this.repositionElements();
         this.updateButtons();
     }
@@ -227,19 +192,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
     private void renderStorageDecorations(GuiGraphics guiGraphics) {
         guiGraphics.drawCenteredString(this.font, Component.translatable("screen.sharedworld.local_storage_only"),
                 this.width / 2, this.contentArea.top() + 12, 0xFFB0B0B0);
-    }
-
-    /**
-     * Status lines can carry very long account labels (an R2 endpoint host
-     * embeds a 32-char account id); clip with an ellipsis instead of letting
-     * the line run past the screen.
-     */
-    private Component clampToWidth(Component text, int maxWidth) {
-        if (this.font.width(text) <= maxWidth) {
-            return text;
-        }
-        String plain = text.getString();
-        return Component.literal(this.font.plainSubstrByWidth(plain, maxWidth - this.font.width("...")) + "...");
     }
 
     private void renderAdvancedDecorations(GuiGraphics guiGraphics) {
@@ -321,84 +273,8 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
         this.updateButtons();
     }
 
-    /** provider null = Google Drive OAuth; "s3" = the bucket form. */
-    private void beginLinkFlow(String provider, boolean forceConsent) {
-        if (this.reconnectInFlight) {
-            return;
-        }
-        this.reconnectInFlight = true;
-        this.activeLinkProvider = provider;
-        int generation = ++this.reconnectGeneration;
-        this.statusBanner.set(SharedWorldStatusBanner.Kind.INFO,
-                Component.translatable("screen.sharedworld.account_reconnect_waiting"));
-        this.updateButtons();
-        CompletableFuture
-                .runAsync(() -> {
-                    try {
-                        var session = SharedWorldClient.apiClient().createStorageLink(forceConsent, provider);
-                        String url = session.authUrl();
-                        this.minecraft.execute(() -> this.minecraft.keyboardHandler.setClipboard(url));
-                        link.sharedworld.util.BrowserOpener.open(url);
-                        for (int poll = 0; poll < RECONNECT_POLL_LIMIT; poll++) {
-                            Thread.sleep(RECONNECT_POLL_MS);
-                            if (generation != this.reconnectGeneration) {
-                                return;
-                            }
-                            var polled = SharedWorldClient.apiClient().getStorageLink(session.id());
-                            String status = polled.status() == null ? "" : polled.status();
-                            if ("linked".equals(status)) {
-                                this.onReconnectFinished(generation, null);
-                                return;
-                            }
-                            if ("failed".equals(status) || "expired".equals(status) || "cancelled".equals(status)) {
-                                this.onReconnectFinished(generation, SharedWorldText.errorMessageOrDefault(polled.errorMessage()));
-                                return;
-                            }
-                        }
-                        this.onReconnectFinished(generation, SharedWorldText.errorMessageOrDefault(null));
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    } catch (Exception exception) {
-                        this.onReconnectFinished(generation, SharedWorldText.errorMessageOrDefault(rootCause(exception).getMessage()));
-                    }
-                }, SharedWorldClient.ioExecutor());
-    }
-
-    private void onReconnectFinished(int generation, String errorMessage) {
-        ScreenGuards.runIfCurrent(this, () -> {
-            if (generation != this.reconnectGeneration) {
-                return;
-            }
-            this.reconnectInFlight = false;
-            if (errorMessage != null) {
-                this.statusBanner.set(SharedWorldStatusBanner.Kind.ERROR, Component.literal(errorMessage));
-            } else {
-                this.statusBanner.setTransient(SharedWorldStatusBanner.Kind.SUCCESS,
-                        Component.translatable("s3".equals(this.activeLinkProvider)
-                                ? "screen.sharedworld.account_s3_link_done"
-                                : "screen.sharedworld.account_reconnect_done"), SUCCESS_STATUS_TTL_MS);
-                // Re-fetch the summary so the status lines reflect the fresh link.
-                this.accountCheckStarted = false;
-                this.accountCheckFinished = false;
-                this.beginAccountCheckOnce();
-            }
-            this.updateButtons();
-        });
-    }
-
-    private record AccountSummaries(StorageAccountSummaryDto drive, StorageAccountSummaryDto s3) {
-    }
-
-    private void beginAccountCheckOnce() {
-        this.accountCheckStarted = true;
-        this.accountCheckFinished = true;
-        this.updateButtons();
-    }
-
     private void updateButtons() {
-        boolean busy = this.driveRow.unlinkInFlight || this.s3Row.unlinkInFlight || this.reconnectInFlight;
-        this.driveRow.updateButtons(busy);
-        this.s3Row.updateButtons(busy);
+        boolean busy = false;
         if (this.deleteAllButton != null) {
             this.deleteAllButton.active = !busy;
         }
@@ -411,123 +287,6 @@ public final class SettingsScreen extends link.sharedworld.versioned.VersionedSc
                     || onClient && this.isApiEndpointDirty()
                     && !SharedWorldClientConfigStore.shared().backendOverrideActive()
                     && SharedWorldClientConfigStore.isValidBackendBaseUrl(this.apiEndpointBox.getValue()));
-        }
-    }
-
-    /**
-     * One storage provider on the Storage tab: its account summary, a Connect
-     * (or Reconnect) button and a two-press Disconnect button. Drive and S3
-     * differ only in the wire provider id, whether linking needs a forced
-     * OAuth consent, and the status-line translations.
-     */
-    private final class ProviderRow {
-        private final String provider;
-        private final boolean forceConsentOnLink;
-        private final String notLinkedKey;
-        private final String linkedKey;
-        private final String linkedUnhealthyKey;
-        private StorageAccountSummaryDto account;
-        private boolean unlinkArmed;
-        private boolean unlinkInFlight;
-        private Button connectButton;
-        private Button unlinkButton;
-
-        private ProviderRow(String provider, boolean forceConsentOnLink, String notLinkedKey, String linkedKey, String linkedUnhealthyKey) {
-            this.provider = provider;
-            this.forceConsentOnLink = forceConsentOnLink;
-            this.notLinkedKey = notLinkedKey;
-            this.linkedKey = linkedKey;
-            this.linkedUnhealthyKey = linkedUnhealthyKey;
-        }
-
-        private boolean linked() {
-            return this.account != null && this.account.linked();
-        }
-
-        private void buildButtons() {
-            this.connectButton = Button.builder(this.connectLabel(), button -> SettingsScreen.this.beginLinkFlow(this.provider, this.forceConsentOnLink)).width(98).build();
-            this.unlinkButton = Button.builder(this.unlinkLabel(), button -> this.onUnlinkPressed()).width(98).build();
-        }
-
-        private void visitButtons(Consumer<AbstractWidget> consumer) {
-            consumer.accept(this.connectButton);
-            consumer.accept(this.unlinkButton);
-        }
-
-        private void layout(int centerX, int y) {
-            this.connectButton.setPosition(centerX - 100, y);
-            this.unlinkButton.setPosition(centerX + 2, y);
-        }
-
-        private Component statusLine() {
-            if (!SettingsScreen.this.accountCheckFinished) {
-                return Component.translatable("screen.sharedworld.account_status_loading");
-            }
-            if (!this.linked()) {
-                return Component.translatable(this.notLinkedKey);
-            }
-            String who = this.account.email() != null ? this.account.email() : "?";
-            return Component.translatable(this.account.healthy() ? this.linkedKey : this.linkedUnhealthyKey, who);
-        }
-
-        private Component connectLabel() {
-            return Component.translatable(this.linked()
-                    ? "screen.sharedworld.storage_reconnect"
-                    : "screen.sharedworld.storage_connect");
-        }
-
-        private Component unlinkLabel() {
-            return Component.translatable(this.unlinkArmed
-                    ? "screen.sharedworld.storage_disconnect_confirm"
-                    : "screen.sharedworld.storage_disconnect");
-        }
-
-        private void updateButtons(boolean busy) {
-            if (this.connectButton == null) {
-                return;
-            }
-            this.connectButton.setMessage(this.connectLabel());
-            this.connectButton.active = SettingsScreen.this.accountCheckFinished && !busy;
-            this.unlinkButton.setMessage(this.unlinkLabel());
-            this.unlinkButton.active = SettingsScreen.this.accountCheckFinished && this.linked() && !busy;
-        }
-
-        /** First press arms ("Confirm?"), second press disconnects. */
-        private void onUnlinkPressed() {
-            if (this.unlinkInFlight) {
-                return;
-            }
-            if (!this.unlinkArmed) {
-                this.unlinkArmed = true;
-                SettingsScreen.this.updateButtons();
-                return;
-            }
-            this.unlinkArmed = false;
-            this.unlinkInFlight = true;
-            SettingsScreen.this.updateButtons();
-            CompletableFuture
-                    .runAsync(() -> {
-                        try {
-                            SharedWorldClient.apiClient().unlinkStorageAccount(this.provider);
-                        } catch (Exception exception) {
-                            throw new RuntimeException(exception);
-                        }
-                    }, SharedWorldClient.ioExecutor())
-                    .whenComplete((ignored, error) -> ScreenGuards.runIfCurrent(SettingsScreen.this, () -> {
-                        this.unlinkInFlight = false;
-                        if (error != null) {
-                            // 409 storage_unlink_blocked arrives with the server's
-                            // actionable message ("delete your worlds first").
-                            SettingsScreen.this.statusBanner.set(SharedWorldStatusBanner.Kind.ERROR,
-                                    Component.literal(SharedWorldText.errorMessageOrDefault(rootCause(error).getMessage())));
-                        } else {
-                            String keptProvider = this.provider != null ? this.provider : this.account == null ? null : this.account.provider();
-                            this.account = new StorageAccountSummaryDto(false, keptProvider, null, false);
-                            SettingsScreen.this.statusBanner.setTransient(SharedWorldStatusBanner.Kind.SUCCESS,
-                                    Component.translatable("screen.sharedworld.storage_disconnect_done"), SUCCESS_STATUS_TTL_MS);
-                        }
-                        SettingsScreen.this.updateButtons();
-                    }));
         }
     }
 
