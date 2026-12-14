@@ -35,7 +35,17 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts/operations -v
-      - run: sh -n deploy/coolify/local-storage-lock.sh
+      - run: sh -n deploy/coolify/local-storage-lock.sh && sh -n deploy/coolify/local-start-locked.sh
+      - run: bash -n scripts/operations/local-docker-smoke.sh
+  standalone-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t twoweeksphase:ci .
+      - run: bash scripts/operations/local-docker-smoke.sh twoweeksphase:ci
   loader:
     runs-on: ubuntu-latest
     timeout-minutes: 45

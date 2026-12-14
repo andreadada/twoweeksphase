@@ -54,3 +54,5 @@ The default persistent signing-secret file is required. If the deployment
 injects an external signing secret, preserve that secret separately and do
 not treat an on-disk old secret as the active one. This tool is for the default
 standalone layout only; the private managed R2 edition has its own procedure.
+
+The standalone Docker wrapper deliberately fixes the database and blob paths to `/data/twoweeksphase.db` and `/data/blobs`. It rejects foreign volumes, unexpected symlinks, maintenance fences and missing keys on an existing database. The dedicated CI Docker job checks a fresh image, exclusive lock, real migrated SQLite backup and restored server readiness; it does not simulate Minecraft gameplay.

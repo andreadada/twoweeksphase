@@ -16,6 +16,7 @@ COPY --from=build /src/packages/server/target/release/swcore /usr/local/bin/swco
 COPY --from=build /src/packages/server/target/release/swctl /usr/local/bin/swctl
 COPY --chmod=755 deploy/coolify/entrypoint.sh /usr/local/bin/sharedworld-entrypoint
 COPY --chmod=755 deploy/coolify/local-storage-lock.sh /usr/local/bin/twp-local-storage-lock
+COPY --chmod=755 deploy/coolify/local-start-locked.sh /usr/local/bin/twp-local-start-locked
 COPY --chmod=644 scripts/operations/local_backup.py /usr/local/lib/twp/local_backup.py
 WORKDIR /data
 ENV SW_LISTEN=0.0.0.0:8787 SW_METRICS_LISTEN=127.0.0.1:9464 SW_DB_PATH=/data/twoweeksphase.db SW_FS_BLOB_ROOT=/data/blobs SW_LOG_JSON=true
