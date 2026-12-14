@@ -19,6 +19,7 @@ use crate::caches::StorageUsageCache;
 use crate::config::Config;
 use crate::realtime::local::Realtime;
 use crate::stamp::StampKeys;
+#[cfg(feature = "legacy-storage")]
 use crate::storage::link_service::StorageLinkService;
 use crate::storage::StorageProvider;
 
@@ -28,6 +29,7 @@ pub struct ServiceContext {
     pub repository: Repository,
     pub blob_signer: Arc<dyn BlobUrlSigner>,
     pub storage_provider: Arc<dyn StorageProvider>,
+    #[cfg(feature = "legacy-storage")]
     pub storage_links: StorageLinkService,
     pub realtime: Arc<Realtime>,
     pub config: Arc<Config>,
@@ -54,11 +56,12 @@ impl ServiceContext {
         // (it froze the blob GC drain for 2.5 days in November 2026); the read
         // timeout bounds silence between reads, so long streams are unaffected.
         let http = reqwest::Client::builder()
-            .user_agent("sharedworld-server")
+            .user_agent("twoweeksphase-server")
             .connect_timeout(std::time::Duration::from_secs(10))
             .read_timeout(std::time::Duration::from_secs(60))
             .build()
             .expect("reqwest client");
+        #[cfg(feature = "legacy-storage")]
         let storage_links = StorageLinkService::new(
             repository.clone(),
             config.clone(),
@@ -100,6 +103,7 @@ impl ServiceContext {
             repository,
             blob_signer,
             storage_provider,
+            #[cfg(feature = "legacy-storage")]
             storage_links,
             realtime,
             config,

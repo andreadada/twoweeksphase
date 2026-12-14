@@ -79,6 +79,10 @@ pub async fn build_inner(
             local
         }
     };
+    #[cfg(not(feature = "testkit"))]
+    if provider.provider() != sw_contracts::StorageProviderType::R2 {
+        return Err(HttpError::internal("External storage provider cannot be injected into a production engine."));
+    }
     let realtime = if opts.start_realtime_loops {
         Realtime::start(repo.clone()).await?
     } else {

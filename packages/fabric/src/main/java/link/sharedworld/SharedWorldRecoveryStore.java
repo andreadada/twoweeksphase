@@ -7,8 +7,13 @@ import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import link.sharedworld.util.AtomicJsonFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class SharedWorldRecoveryStore implements SharedWorldSessionCoordinator.RecoveryPersistence {
+    private static final Logger LOGGER = LoggerFactory.getLogger("twoweeksphase-recovery");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private final Path file;
 
@@ -22,17 +27,24 @@ public final class SharedWorldRecoveryStore implements SharedWorldSessionCoordin
 
     @Override
     public synchronized RecoveryRecord load() {
-        if (!Files.exists(this.file)) {
-            return null;
-        }
+        if (!Files.isRegularFile(this.file, LinkOption.NOFOLLOW_LINKS)) return null;
         try (Reader reader = Files.newBufferedReader(this.file)) {
-            return GSON.fromJson(reader, RecoveryRecord.class);
-        } catch (IOException | RuntimeException exception) {
-            // A crash mid-write can leave truncated JSON behind; a corrupt
-            // record must clear itself instead of crashing every startup.
-            clear();
+            RecoveryRecord record = GSON.fromJson(reader, RecoveryRecord.class);
+            if (record != null && record.worldId() != null && !record.worldId().isBlank()
+                    && record.runtimeEpoch() >= 0L) return record;
+        } catch (IOException exception) {
+            LOGGER.warn("Recovery marker could not be read; retaining it.");
             return null;
+        } catch (RuntimeException exception) {
+            // Invalid JSON must never be treated as an authoritative recovery.
         }
+        try {
+            AtomicJsonFile.quarantine(this.file);
+            LOGGER.warn("Invalid recovery marker preserved for diagnostics.");
+        } catch (IOException exception) {
+            LOGGER.warn("Invalid recovery marker could not be quarantined; retaining it.");
+        }
+        return null;
     }
 
     @Override

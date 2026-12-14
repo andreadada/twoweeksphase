@@ -7,8 +7,13 @@ import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import link.sharedworld.util.AtomicJsonFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class SharedWorldReleaseStore implements SharedWorldReleaseCoordinator.ReleasePersistence {
+    private static final Logger LOGGER = LoggerFactory.getLogger("twoweeksphase-release-store");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private final Path file;
 
@@ -22,17 +27,26 @@ public final class SharedWorldReleaseStore implements SharedWorldReleaseCoordina
 
     @Override
     public synchronized ReleaseRecord load() {
-        if (!Files.exists(this.file)) {
-            return null;
-        }
+        if (!Files.isRegularFile(this.file, LinkOption.NOFOLLOW_LINKS)) return null;
         try (Reader reader = Files.newBufferedReader(this.file)) {
-            return GSON.fromJson(reader, ReleaseRecord.class);
-        } catch (IOException | RuntimeException exception) {
-            // A crash mid-write can leave truncated JSON behind; a corrupt
-            // record must clear itself instead of crashing every startup.
-            clear();
+            ReleaseRecord record = GSON.fromJson(reader, ReleaseRecord.class);
+            if (record != null && record.worldId != null && !record.worldId.isBlank()
+                    && record.hostUuid != null && !record.hostUuid.isBlank()
+                    && record.runtimeEpoch >= 0L && record.phase != null
+                    && record.hostToken != null && !record.hostToken.isBlank()) return record;
+        } catch (IOException exception) {
+            LOGGER.warn("Release marker could not be read; retaining it.");
             return null;
+        } catch (RuntimeException exception) {
+            // A corrupt release marker cannot authorize a backend mutation.
         }
+        try {
+            AtomicJsonFile.quarantine(this.file);
+            LOGGER.warn("Invalid release marker preserved for diagnostics.");
+        } catch (IOException exception) {
+            LOGGER.warn("Invalid release marker could not be quarantined; retaining it.");
+        }
+        return null;
     }
 
     @Override

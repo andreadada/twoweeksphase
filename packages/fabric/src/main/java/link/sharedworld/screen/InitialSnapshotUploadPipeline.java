@@ -1,7 +1,6 @@
 package link.sharedworld.screen;
 
 import link.sharedworld.api.SharedWorldModels.HostAssignmentDto;
-import link.sharedworld.sync.WorldCanonicalizer;
 import link.sharedworld.sync.WorldSyncCoordinator;
 import link.sharedworld.sync.WorldSyncProgress;
 import link.sharedworld.sync.WorldSyncProgressListener;
@@ -13,6 +12,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import link.sharedworld.sync.LocalOnlyPaths;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Comparator;
@@ -62,12 +63,16 @@ final class InitialSnapshotUploadPipeline {
 
     void run(UploadLease lease, Path sourceDirectory, ProgressSink progressSink) throws Exception {
         Throwable uploadFailure = null;
-        AutoCloseable keepAlive = this.leaseKeepAlive.start(() -> heartbeatLeaseQuietly(lease));
+        AutoCloseable keepAlive = null;
         try {
+            keepAlive = this.leaseKeepAlive.start(() -> heartbeatLeaseQuietly(lease));
             progressSink.updateDeterminate(Component.translatable("screen.sharedworld.create_progress_copying"), "create_copy", 0.0D, 0L, 0L);
-            this.worldStore.resetWorkingCopy(lease.worldId());
             Path workingCopy = this.worldStore.workingCopy(lease.worldId());
-            copyIntoManagedWorldWithProgress(sourceDirectory, workingCopy, progressSink);
+            Path source = sourceDirectory.toAbsolutePath().normalize();
+            List<Path> paths = validateImport(source, workingCopy);
+            // Never reset the managed save until the source has been validated.
+            this.worldStore.resetWorkingCopy(lease.worldId());
+            copyIntoManagedWorldWithProgress(source, workingCopy, paths, progressSink);
 
             progressSink.updateIndeterminate(Component.translatable("screen.sharedworld.create_progress_uploading"), "create_upload_prepare");
             this.snapshotUploader.uploadSnapshot(
@@ -83,7 +88,14 @@ final class InitialSnapshotUploadPipeline {
             throw throwable;
         } finally {
             closeQuietly(keepAlive);
-            releaseLease(lease, uploadFailure);
+            // Cancel interrupts the copy thread, but the seed lease should
+            // still be released. Restore the interrupted status afterwards.
+            boolean interrupted = Thread.interrupted();
+            try {
+                releaseLease(lease, uploadFailure);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -91,6 +103,7 @@ final class InitialSnapshotUploadPipeline {
         try {
             this.backend.releaseHost(lease.worldId(), false, lease.runtimeEpoch(), lease.hostToken());
         } catch (IOException | InterruptedException | RuntimeException exception) {
+            if (exception instanceof InterruptedException) Thread.currentThread().interrupt();
             if (uploadFailure != null) {
                 uploadFailure.addSuppressed(exception);
             } else {
@@ -113,20 +126,47 @@ final class InitialSnapshotUploadPipeline {
     }
 
     private static void closeQuietly(AutoCloseable closeable) {
+        if (closeable == null) return;
         try {
             closeable.close();
         } catch (Exception ignored) {
         }
     }
 
-    private void copyIntoManagedWorldWithProgress(Path source, Path workingCopy, ProgressSink progressSink) throws IOException {
-        Files.createDirectories(workingCopy);
+    private static List<Path> validateImport(Path source, Path workingCopy) throws IOException {
+        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Source save is not a regular directory.");
+        Path actualSource = source.toRealPath();
+        Path target = workingCopy.toAbsolutePath().normalize();
+        // Resolve existing ancestors, so an alias cannot evade the overlap
+        // check just because the leaf has not been created yet.
+        Path ancestor = target;
+        while (ancestor != null && !Files.exists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+            ancestor = ancestor.getParent();
+        }
+        if (ancestor == null) throw new IOException("Managed save parent unavailable.");
+        Path actualTarget = ancestor.toRealPath().resolve(ancestor.relativize(target)).normalize();
+        if (actualSource.startsWith(actualTarget) || actualTarget.startsWith(actualSource)) {
+            throw new IOException("Source save overlaps the managed working copy.");
+        }
         List<Path> paths;
         try (Stream<Path> stream = Files.walk(source)) {
             paths = stream.sorted(Comparator.naturalOrder())
-                    .filter(path -> !Files.isRegularFile(path) || !WorldCanonicalizer.isLocalOnlyFileName(path.getFileName().toString()))
+                    .filter(path -> !LocalOnlyPaths.isLocalOnly(source, path))
                     .toList();
         }
+        for (Path path : paths) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Copy cancelled.");
+            if (Files.isSymbolicLink(path)) throw new IOException("Source save contains a symbolic link.");
+            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Source save contains a nonregular file.");
+            }
+        }
+        return paths;
+    }
+
+    private void copyIntoManagedWorldWithProgress(Path source, Path workingCopy, List<Path> paths, ProgressSink progressSink) throws IOException {
+        Files.createDirectories(workingCopy);
 
         long totalBytes = paths.stream()
                 .filter(Files::isRegularFile)
@@ -145,7 +185,8 @@ final class InitialSnapshotUploadPipeline {
                 continue;
             }
             Path target = workingCopy.resolve(relative.toString());
-            if (Files.isDirectory(path)) {
+            if (Files.isSymbolicLink(path)) throw new IOException("Source save contains a symbolic link.");
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                 Files.createDirectories(target);
                 continue;
             }
@@ -153,11 +194,15 @@ final class InitialSnapshotUploadPipeline {
                 Files.createDirectories(target.getParent());
             }
 
-            try (InputStream input = Files.newInputStream(path);
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Source save contains a nonregular file.");
+            var before = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            long copiedBeforeFile = copiedBytes;
+            try (InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
                  OutputStream output = Files.newOutputStream(target)) {
                 byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Copy cancelled.");
                     if (read == 0) {
                         continue;
                     }
@@ -174,8 +219,15 @@ final class InitialSnapshotUploadPipeline {
                 }
             }
 
+            var after = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!after.isRegularFile() || copiedBytes - copiedBeforeFile != before.size()
+                    || before.size() != after.size()
+                    || !before.lastModifiedTime().equals(after.lastModifiedTime())
+                    || !java.util.Objects.equals(before.fileKey(), after.fileKey())) {
+                throw new IOException("Source save changed during import; close the world and retry.");
+            }
             try {
-                FileTime lastModifiedTime = Files.getLastModifiedTime(path);
+                FileTime lastModifiedTime = after.lastModifiedTime();
                 Files.setLastModifiedTime(target, lastModifiedTime);
             } catch (IOException ignored) {
             }

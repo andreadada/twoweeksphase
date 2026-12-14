@@ -7,12 +7,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.ByteBuffer;
+import link.sharedworld.util.AtomicJsonFile;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class WorldScanCache {
     private static final Logger LOGGER = LoggerFactory.getLogger("sharedworld-sync");
     private static final Gson GSON = new Gson();
-    private static final int FORMAT_VERSION = 1;
+    private static final int FORMAT_VERSION = 2;
     private static final String DISABLE_PROPERTY = "sharedworld.dev.disableScanCache";
     /**
      * A file hashed in the same instant it was last written could be rewritten
@@ -55,7 +55,7 @@ public final class WorldScanCache {
     }
 
     public static WorldScanCache load(Path cacheFile) {
-        if (isDisabled() || !Files.exists(cacheFile)) {
+        if (isDisabled() || !Files.isRegularFile(cacheFile, LinkOption.NOFOLLOW_LINKS)) {
             return new WorldScanCache(cacheFile, Map.of(), Map.of());
         }
         try (Reader reader = Files.newBufferedReader(cacheFile, StandardCharsets.UTF_8)) {
@@ -79,20 +79,8 @@ public final class WorldScanCache {
             return;
         }
         try {
-            if (this.cacheFile.getParent() != null) {
-                Files.createDirectories(this.cacheFile.getParent());
-            }
-            Path tempFile = this.cacheFile.resolveSibling(this.cacheFile.getFileName() + ".tmp");
-            try (Writer writer = Files.newBufferedWriter(tempFile, StandardCharsets.UTF_8)) {
-                GSON.toJson(new PersistedCache(FORMAT_VERSION, Map.copyOf(this.files), Map.copyOf(this.packs)), writer);
-            }
-            try {
-                Files.move(tempFile, this.cacheFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException exception) {
-                Files.move(tempFile, this.cacheFile, StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                Files.deleteIfExists(tempFile);
-            }
+            AtomicJsonFile.write(this.cacheFile, GSON,
+                    new PersistedCache(FORMAT_VERSION, Map.copyOf(this.files), Map.copyOf(this.packs)));
         } catch (IOException | RuntimeException exception) {
             LOGGER.warn("SharedWorld failed to persist the scan cache at {}", this.cacheFile, exception);
         }
@@ -107,23 +95,18 @@ public final class WorldScanCache {
         if (entry == null || entry.size() != size || entry.mtimeMillis() != mtimeMillis) {
             return null;
         }
-        if (!entry.verified() && entry.mtimeMillis() >= entry.recordedAtMillis() - RACY_MTIME_WINDOW_MS) {
+        if (entry.mtimeMillis() >= entry.recordedAtMillis() - RACY_MTIME_WINDOW_MS) {
             return null;
         }
-        return entry.hash();
+        return validHash(entry.hash()) ? entry.hash() : null;
     }
 
     public void recordFileHash(String relativePath, long size, long mtimeMillis, String hash) {
         this.files.put(relativePath, new FileEntry(size, mtimeMillis, System.currentTimeMillis(), hash, false));
     }
 
-    /**
-     * Records a hash that was verified against the very bytes at this path
-     * (a hash-checked download this client just moved into place). Such
-     * entries skip the racy-mtime rule: nothing else can have written the
-     * file in the same timestamp tick, so the next scan may trust them
-     * immediately instead of re-hashing the whole freshly downloaded world.
-     */
+    /** Downloaded bytes are verified, but a subsequent game write can share
+     * the same timestamp tick. Use the same conservative stat rule. */
     public void recordVerifiedFileHash(String relativePath, long size, long mtimeMillis, String hash) {
         this.files.put(relativePath, new FileEntry(size, mtimeMillis, System.currentTimeMillis(), hash, true));
     }
@@ -133,10 +116,10 @@ public final class WorldScanCache {
             return null;
         }
         PackEntry entry = this.packs.get(packId);
-        if (entry == null || !entry.fingerprint().equals(fingerprint)) {
+        if (entry == null || !java.util.Objects.equals(entry.fingerprint(), fingerprint)) {
             return null;
         }
-        return entry.hash();
+        return validHash(entry.hash()) ? entry.hash() : null;
     }
 
     public void recordPackHash(String packId, String fingerprint, String hash) {
@@ -175,16 +158,29 @@ public final class WorldScanCache {
 
     private static String fingerprint(String packId, List<FingerprintEntry> entries) {
         MessageDigest digest = LocalWorldHasher.newSha256();
-        digest.update(("sharedworld-pack-v" + SharedWorldPack.FORMAT_VERSION + "\n").getBytes(StandardCharsets.UTF_8));
-        digest.update((packId + "\n").getBytes(StandardCharsets.UTF_8));
+        updateField(digest, "twoweeksphase-pack-fingerprint-v2");
+        updateField(digest, Integer.toString(SharedWorldPack.FORMAT_VERSION));
+        updateField(digest, packId);
         for (FingerprintEntry entry : entries.stream().sorted(java.util.Comparator.comparing(FingerprintEntry::path)).toList()) {
-            String line = entry.path() + "|" + entry.hash() + "|" + entry.size() + "|" + entry.contentType() + "\n";
-            digest.update(line.getBytes(StandardCharsets.UTF_8));
+            updateField(digest, entry.path());
+            updateField(digest, entry.hash());
+            updateField(digest, Long.toString(entry.size()));
+            updateField(digest, entry.contentType());
         }
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    private static void updateField(MessageDigest digest, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+        digest.update(bytes);
+    }
+
     private record FingerprintEntry(String path, String hash, long size, String contentType) {
+    }
+
+    private static boolean validHash(String hash) {
+        return hash != null && hash.matches("[0-9a-f]{64}");
     }
 
     private static boolean isDisabled() {

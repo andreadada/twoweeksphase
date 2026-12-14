@@ -76,9 +76,10 @@ pub async fn create_world(
     let name = require_valid_world_name(request.name.as_ref())?;
     let uses_storage = request.storage_link_session_id.as_deref().is_some_and(|s| !s.is_empty())
         || request.use_linked_storage_account == Some(true);
-    if uses_storage && svc.storage_provider.provider() == sw_contracts::StorageProviderType::R2 {
+    if uses_storage && (!cfg!(feature = "legacy-storage") || svc.storage_provider.provider() == sw_contracts::StorageProviderType::R2) {
         return Err(HttpError::new(400, "external_storage_disabled", "Use server-managed storage."));
     }
+    #[cfg(feature = "legacy-storage")]
     if uses_storage {
         let ok = request.import_source.as_ref().is_some_and(|src| {
             src.get("type").and_then(|t| t.as_str()) == Some("local-save")
@@ -92,6 +93,7 @@ pub async fn create_world(
             ));
         }
     }
+    #[cfg(feature = "legacy-storage")]
     let binding: StorageBinding =
         if let Some(link_id) = request.storage_link_session_id.as_deref().filter(|s| !s.is_empty()) {
             let link = svc.storage_links.require_completed_link_session(ctx, link_id).await?;
@@ -119,6 +121,8 @@ pub async fn create_world(
         } else {
             WorldStorageBinding { provider: svc.storage_provider.provider(), storage_account_id: None }
         };
+    #[cfg(not(feature = "legacy-storage"))]
+    let binding = WorldStorageBinding { provider: svc.storage_provider.provider(), storage_account_id: None };
     let motd = normalize_motd(request.motd_line1.as_deref(), request.motd_line2.as_deref())?;
     let world = svc
         .repository
@@ -491,6 +495,7 @@ async fn store_custom_icon(
     Ok(storage_key)
 }
 
+#[cfg(feature = "legacy-storage")]
 async fn resolve_linked_storage_binding(
     svc: &ServiceContext,
     ctx: &RequestContext,

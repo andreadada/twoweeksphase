@@ -7,6 +7,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.LinkOption;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.attribute.FileTime;
+import link.sharedworld.util.AtomicJsonFile;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -41,35 +42,46 @@ final class VerifiedPackCache {
         if (!validHash(hash) || source == null || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
+        Path temp = null;
         try {
-            if (!hash.equals(LocalWorldHasher.hashFile(source))) {
-                return false;
-            }
-            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
-            return hash.equals(LocalWorldHasher.hashFile(target));
+            Path destination = target.toAbsolutePath().normalize();
+            if (Files.isSymbolicLink(destination)) return false;
+            temp = Files.createTempFile(destination.getParent(), ".twp-pack-copy-", ".tmp");
+            Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
+            if (!hash.equals(LocalWorldHasher.hashFile(temp))) return false;
+            AtomicJsonFile.replace(temp, destination);
+            return true;
         } catch (IOException | RuntimeException failure) {
             return false;
+        } finally {
+            if (temp != null) AtomicJsonFile.deleteQuietly(temp);
         }
     }
 
     boolean restore(String hash, Path target) {
-        if (limit == 0 || !validHash(hash)) {
-            return false;
-        }
+        if (limit == 0 || !validHash(hash) || Files.isSymbolicLink(root)) return false;
         synchronized (LOCK) {
             Path source = root.resolve(hash + ".pack");
-            if (!copyVerified(hash, source, target)) {
-                try { Files.deleteIfExists(source); } catch (IOException ignored) { }
+            try {
+                if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) return false;
+                // Keep a valid cache entry even if the destination is unwritable.
+                if (!hash.equals(LocalWorldHasher.hashFile(source))) {
+                    Files.deleteIfExists(source);
+                    return false;
+                }
+                if (!copyVerified(hash, source, target)) return false;
+                try { Files.setLastModifiedTime(source, FileTime.fromMillis(System.currentTimeMillis())); }
+                catch (IOException ignored) { }
+                return true;
+            } catch (IOException | RuntimeException failure) {
                 return false;
             }
-            try { Files.setLastModifiedTime(source, FileTime.fromMillis(System.currentTimeMillis())); }
-            catch (IOException ignored) { }
-            return true;
         }
     }
 
     void remember(String hash, Path source) {
-        if (limit == 0 || !validHash(hash)) {
+        if (limit == 0 || !validHash(hash) || Files.isSymbolicLink(root)
+                || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         synchronized (LOCK) {
@@ -116,11 +128,7 @@ final class VerifiedPackCache {
         long total = 0;
         try (var stream = Files.list(root)) {
             for (Path path : stream.toList()) {
-                if (path.getFileName().toString().startsWith("pack-")
-                        && path.getFileName().toString().endsWith(".tmp")) {
-                    Files.deleteIfExists(path);
-                    continue;
-                }
+                // Never delete another process's in-flight staging file.
                 if (!path.getFileName().toString().matches("[0-9a-f]{64}\\.pack")
                         || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     continue;

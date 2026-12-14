@@ -7,6 +7,8 @@ import net.minecraft.nbt.NbtIo;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.Objects;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
@@ -47,11 +49,15 @@ public final class WorldCanonicalizer {
         Set<String> seenPaths = new HashSet<>();
         List<PendingHash> pendingHashes = new ArrayList<>();
 
+        if (!Files.isDirectory(worldDirectory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("World root is not a regular directory.");
+        }
         try (Stream<Path> stream = Files.walk(worldDirectory)) {
-            for (Path path : stream.filter(Files::isRegularFile)
-                    .filter(path -> !LocalOnlyPaths.isLocalOnly(worldDirectory, path))
-                    .sorted(Comparator.naturalOrder())
-                    .toList()) {
+            for (Path path : stream.sorted(Comparator.naturalOrder()).toList()) {
+                if (path.equals(worldDirectory) || LocalOnlyPaths.isLocalOnly(worldDirectory, path)) continue;
+                if (Files.isSymbolicLink(path)) throw new IOException("World contains a symbolic link.");
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) continue;
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("World contains a nonregular file.");
                 String relativePath = worldDirectory.relativize(path).toString().replace('\\', '/');
                 seenPaths.add(relativePath);
 
@@ -68,7 +74,7 @@ public final class WorldCanonicalizer {
                     continue;
                 }
 
-                BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+                BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 long size = attributes.size();
                 long mtimeMillis = attributes.lastModifiedTime().toMillis();
                 String cachedHash = cache == null ? null : cache.cachedFileHash(relativePath, size, mtimeMillis);
@@ -76,7 +82,7 @@ public final class WorldCanonicalizer {
                     files.add(preparePassthrough(path, relativePath, cachedHash, size));
                     continue;
                 }
-                pendingHashes.add(new PendingHash(files.size(), path, relativePath, size, mtimeMillis));
+                pendingHashes.add(new PendingHash(files.size(), path, relativePath, size, mtimeMillis, attributes.fileKey()));
                 files.add(null);
             }
         }
@@ -137,6 +143,12 @@ public final class WorldCanonicalizer {
 
     private static PreparedWorldFile hashPendingFile(PendingHash pending, WorldScanCache cache) throws IOException {
         String hash = LocalWorldHasher.hashFile(pending.path());
+        BasicFileAttributes after = Files.readAttributes(pending.path(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!after.isRegularFile() || after.size() != pending.size()
+                || after.lastModifiedTime().toMillis() != pending.mtimeMillis()
+                || !Objects.equals(after.fileKey(), pending.fileKey())) {
+            throw new IOException("World file changed during hashing: " + pending.relativePath());
+        }
         if (cache != null) {
             cache.recordFileHash(pending.relativePath(), pending.size(), pending.mtimeMillis(), hash);
         }
@@ -144,11 +156,11 @@ public final class WorldCanonicalizer {
     }
 
     public static void materializeHostPlayer(Path worldDirectory, String hostPlayerUuid) throws IOException {
-        Path levelDat = worldDirectory.resolve("level.dat");
+        Path levelDat = SafeWorldPath.resolve(worldDirectory, "level.dat");
         if (!Files.exists(levelDat)) {
             return;
         }
-        Path playerDataPath = worldDirectory.resolve("playerdata").resolve(hostPlayerUuid + ".dat");
+        Path playerDataPath = SafeWorldPath.resolve(worldDirectory, "playerdata/" + hostPlayerUuid + ".dat");
         boolean materializePlayer = Files.exists(playerDataPath);
 
         CompoundTag levelTag = NbtCompat.readCompressed(levelDat);
@@ -165,7 +177,13 @@ public final class WorldCanonicalizer {
         }
 
         levelTag.put("Data", dataTag);
-        NbtCompat.writeCompressed(levelTag, levelDat);
+        Path staged = Files.createTempFile(levelDat.getParent(), ".twp-level-", ".tmp");
+        try {
+            NbtCompat.writeCompressed(levelTag, staged);
+            link.sharedworld.util.AtomicJsonFile.replace(staged, levelDat);
+        } finally {
+            link.sharedworld.util.AtomicJsonFile.deleteQuietly(staged);
+        }
         if (materializePlayer) {
             Files.deleteIfExists(playerDataPath);
         }
@@ -232,6 +250,6 @@ public final class WorldCanonicalizer {
     private record CanonicalLevelResult(byte[] levelBytes, byte[] hostPlayerBytes) {
     }
 
-    private record PendingHash(int slot, Path path, String relativePath, long size, long mtimeMillis) {
+    private record PendingHash(int slot, Path path, String relativePath, long size, long mtimeMillis, Object fileKey) {
     }
 }

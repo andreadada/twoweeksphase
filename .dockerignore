@@ -13,3 +13,9 @@ packages/server/.dev.toml
 !packages/backend/migrations/**
 !packages/backend/src/
 !packages/backend/src/schema.sql
+
+!deploy/coolify/local-storage-lock.sh
+!deploy/coolify/local-start-locked.sh
+!scripts/
+!scripts/operations/
+!scripts/operations/local_backup.py
