@@ -6,25 +6,27 @@ from unittest.mock import patch
 import zipfile
 import warnings
 
-from release_candidate import LANES, filename, collect, bundle, validate_jar
+from release_candidate import LANES, filename, collect, bundle, validate_jar, expected_minecraft
 
 SHA="a"*40
 VERSION="0.5.7"
 
-def write_jar(path,loader,*,bad_id=False,helper=False,duplicate=False):
+def write_jar(path,loader,bucket="1.20.1",*,bad_id=False,helper=False,duplicate=False,wrong_range=False):
     mod_id="sharedworld" if bad_id else "twoweeksphase"
+    minecraft="wrong" if wrong_range else expected_minecraft(loader,bucket)
     with zipfile.ZipFile(path,"w") as jar:
         jar.writestr("link/sharedworld/Main.class",b"fake test fixture")
+        jar.writestr("link/sharedworld/SharedWorldDevHelperPolicy.class",b"legitimate runtime policy")
         jar.writestr("sharedworld.mixins.json","{}")
         jar.writestr("sharedworld-versioned.mixins.json","{}")
         if loader=="fabric":
             jar.writestr("fabric.mod.json",json.dumps({"id":mod_id,"version":VERSION,
-                "environment":"client","depends":{"fabricloader":">=0.18.2","minecraft":"1.20.1"}}))
+                "environment":"client","depends":{"fabricloader":">=0.18.2","minecraft":minecraft}}))
         else:
             name="META-INF/mods.toml" if loader=="forge" else "META-INF/neoforge.mods.toml"
             jar.writestr(name,'[[mods]]\nmodId="'+mod_id+'"\nversion="'+VERSION+'"\n'
                 '[[dependencies.twoweeksphase]]\nmodId="'+loader+'"\nversionRange="*"\n'
-                '[[dependencies.twoweeksphase]]\nmodId="minecraft"\nversionRange="[1.20.1]"\n')
+                '[[dependencies.twoweeksphase]]\nmodId="minecraft"\nversionRange="'+minecraft+'"\n')
         if helper:jar.writestr("link/sharedworld/devhelper/Test.class",b"helper")
         if duplicate:
             with warnings.catch_warnings():
@@ -42,7 +44,7 @@ class CandidateTests(unittest.TestCase):
 
     def candidate(self,loader,bucket,revision=SHA):
         name=filename(loader,bucket,VERSION)
-        write_jar(self.build/name,loader)
+        write_jar(self.build/name,loader,bucket)
         with patch("release_candidate.source_version",return_value=VERSION):
             return collect(loader,bucket,revision,self.inputs/(loader+"-"+bucket),self.build)
 
@@ -75,7 +77,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_wrong_identity_dev_helper_and_duplicate_entries(self):
         target=self.build/filename("fabric","1.20.1",VERSION)
-        for kwargs in ({"bad_id":True},{"helper":True},{"duplicate":True}):
+        for kwargs in ({"bad_id":True},{"helper":True},{"duplicate":True},{"wrong_range":True}):
             write_jar(target,"fabric",**kwargs)
             with self.assertRaises(ValueError):validate_jar(target,"fabric","1.20.1",VERSION)
 

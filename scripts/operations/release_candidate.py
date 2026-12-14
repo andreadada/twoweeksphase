@@ -49,6 +49,18 @@ def filename(loader,bucket,version):
     suffix="" if loader=="fabric" else "-"+loader
     return "twoweeksphase-"+version+"+mc"+bucket+suffix+".jar"
 
+def expected_minecraft(loader,bucket):
+    data=json.loads((ROOT/"packages/fabric/buckets.json").read_text())
+    matches=[b for b in data["buckets"] if b["name"]==bucket]
+    require(len(matches)==1,"Unknown Minecraft bucket")
+    config=matches[0]
+    value=config["minecraftRange"]
+    if loader=="fabric":return value
+    require(loader in config,"Loader not configured for bucket")
+    match=re.fullmatch(r">=([^ ]+) <([^ ]+)",value)
+    require(match is not None,"Unsupported Minecraft range")
+    return "["+match.group(1)+","+match.group(2)+")"
+
 def sha256(path):
     digest=hashlib.sha256()
     with path.open("rb") as stream:
@@ -68,7 +80,7 @@ def validate_jar(path,loader,bucket,version):
         require(len(set(names))==len(names),"Duplicate ZIP entry")
         require(not any(n.startswith("/") or ".." in n.split("/") or "\\" in n for n in names),
                 "Unsafe ZIP member")
-        require(not any("devhelper" in n.lower() or "dev-e2e" in n.lower() or "dev-helper" in n.lower()
+        require(not any("/devhelper/" in n.lower() or "/devhelpere2e/" in n.lower() or "dev-e2e.mixins.json" in n.lower() or "dev-helper.mixins.json" in n.lower()
                         for n in names),"Development helper included in candidate")
         require(any(n.endswith(".class") for n in names),"No compiled classes")
         require("sharedworld.mixins.json" in names and "sharedworld-versioned.mixins.json" in names,
@@ -93,8 +105,7 @@ def validate_jar(path,loader,bucket,version):
             deps=mod["dependencies"]["twoweeksphase"]
             require(any(d.get("modId")==loader for d in deps),"Wrong loader dependency")
             minecraft=next(d["versionRange"] for d in deps if d.get("modId")=="minecraft")
-        require(isinstance(minecraft,str) and minecraft and "\${" not in minecraft,
-                "Unexpanded Minecraft version dependency")
+        require(minecraft==expected_minecraft(loader,bucket), "Unexpected Minecraft version range")
         require(jar.testzip() is None,"Corrupt ZIP payload")
     return minecraft
 
