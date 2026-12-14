@@ -27,6 +27,15 @@ jobs:
       - name: Validate explicitly opted-in legacy test harness
         working-directory: packages/server
         run: cargo check --locked -p swcore --features testkit
+  local-operations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/operations -v
+      - run: sh -n deploy/coolify/local-storage-lock.sh
   loader:
     runs-on: ubuntu-latest
     timeout-minutes: 45
