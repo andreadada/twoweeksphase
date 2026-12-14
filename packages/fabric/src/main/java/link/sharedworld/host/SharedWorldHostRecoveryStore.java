@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import link.sharedworld.util.AtomicJsonFile;
 
 public final class SharedWorldHostRecoveryStore implements SharedWorldHostingManager.HostRecoveryPersistence {
     private static final Logger LOGGER = LoggerFactory.getLogger("sharedworld-host-recovery");
@@ -25,22 +27,23 @@ public final class SharedWorldHostRecoveryStore implements SharedWorldHostingMan
 
     @Override
     public synchronized SharedWorldHostingManager.HostRecoveryRecord load() {
-        if (!Files.exists(this.file)) {
-            return null;
-        }
+        if (!Files.isRegularFile(this.file, LinkOption.NOFOLLOW_LINKS)) return null;
         try (Reader reader = Files.newBufferedReader(this.file)) {
             SharedWorldHostingManager.HostRecoveryRecord record = GSON.fromJson(reader, SharedWorldHostingManager.HostRecoveryRecord.class);
-            if (!isValid(record)) {
-                LOGGER.warn("SharedWorld host recovery marker was unreadable or invalid; clearing {}", this.file);
-                clear();
-                return null;
-            }
-            return record;
-        } catch (IOException | RuntimeException exception) {
-            LOGGER.warn("SharedWorld failed to load host recovery marker {}; clearing corrupted marker", this.file, exception);
-            clear();
+            if (isValid(record)) return record;
+        } catch (IOException exception) {
+            LOGGER.warn("Host recovery marker could not be read; retaining it.");
             return null;
+        } catch (RuntimeException exception) {
+            // Preserve the damaged marker instead of deleting evidence.
         }
+        try {
+            AtomicJsonFile.quarantine(this.file);
+            LOGGER.warn("Invalid host recovery marker preserved for diagnostics.");
+        } catch (IOException exception) {
+            LOGGER.warn("Invalid host recovery marker could not be quarantined; retaining it.");
+        }
+        return null;
     }
 
     @Override

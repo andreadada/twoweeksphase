@@ -1,7 +1,6 @@
 package link.sharedworld.screen;
 
 import link.sharedworld.api.SharedWorldModels.HostAssignmentDto;
-import link.sharedworld.sync.WorldCanonicalizer;
 import link.sharedworld.sync.WorldSyncCoordinator;
 import link.sharedworld.sync.WorldSyncProgress;
 import link.sharedworld.sync.WorldSyncProgressListener;
@@ -13,6 +12,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import link.sharedworld.sync.LocalOnlyPaths;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.Comparator;
@@ -120,11 +121,12 @@ final class InitialSnapshotUploadPipeline {
     }
 
     private void copyIntoManagedWorldWithProgress(Path source, Path workingCopy, ProgressSink progressSink) throws IOException {
+        if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Source save is not a regular directory.");
         Files.createDirectories(workingCopy);
         List<Path> paths;
         try (Stream<Path> stream = Files.walk(source)) {
             paths = stream.sorted(Comparator.naturalOrder())
-                    .filter(path -> !Files.isRegularFile(path) || !WorldCanonicalizer.isLocalOnlyFileName(path.getFileName().toString()))
+                    .filter(path -> !LocalOnlyPaths.isLocalOnly(source, path))
                     .toList();
         }
 
@@ -145,7 +147,8 @@ final class InitialSnapshotUploadPipeline {
                 continue;
             }
             Path target = workingCopy.resolve(relative.toString());
-            if (Files.isDirectory(path)) {
+            if (Files.isSymbolicLink(path)) throw new IOException("Source save contains a symbolic link.");
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                 Files.createDirectories(target);
                 continue;
             }
@@ -153,11 +156,13 @@ final class InitialSnapshotUploadPipeline {
                 Files.createDirectories(target.getParent());
             }
 
-            try (InputStream input = Files.newInputStream(path);
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Source save contains a nonregular file.");
+            try (InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
                  OutputStream output = Files.newOutputStream(target)) {
                 byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Copy cancelled.");
                     if (read == 0) {
                         continue;
                     }

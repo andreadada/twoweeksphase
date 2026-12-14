@@ -3,6 +3,7 @@ package link.sharedworld.sync;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,10 +29,11 @@ public final class LocalWorldHasher {
 
     public static String hashFile(Path file) throws IOException {
         MessageDigest digest = newSha256();
-        try (InputStream input = Files.newInputStream(file)) {
+        try (InputStream input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             byte[] buffer = new byte[16 * 1024];
             int read;
             while ((read = input.read(buffer)) >= 0) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("World hashing cancelled.");
                 if (read > 0) {
                     digest.update(buffer, 0, read);
                 }

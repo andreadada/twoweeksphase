@@ -51,4 +51,26 @@ class VerifiedPackCacheTest {
         cache.remember(large, source);
         assertFalse(cache.restore(large, output));
     }
+    @Test
+    void failedVerificationNeverOverwritesDestination() throws Exception {
+        Path source = Files.writeString(temp.resolve("source"), "good data");
+        Path destination = Files.writeString(temp.resolve("output"), "previous data");
+        String hash = LocalWorldHasher.hashFile(source);
+        VerifiedPackCache cache = new VerifiedPackCache(temp.resolve("cache"));
+        Files.writeString(source, "bad! data");
+        assertFalse(cache.copyVerified(hash, source, destination));
+        assertEquals("previous data", Files.readString(destination));
+    }
+
+    @Test
+    void failedDestinationDoesNotEvictValidCacheEntry() throws Exception {
+        Path source = Files.writeString(temp.resolve("source"), "valid");
+        String hash = LocalWorldHasher.hashFile(source);
+        Path cacheRoot = temp.resolve("cache");
+        VerifiedPackCache cache = new VerifiedPackCache(cacheRoot);
+        cache.remember(hash, source);
+        assertFalse(cache.restore(hash, temp.resolve("missing-parent/output")));
+        assertTrue(Files.isRegularFile(cacheRoot.resolve(hash + ".pack")));
+        assertTrue(cache.restore(hash, temp.resolve("output")));
+    }
 }

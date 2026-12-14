@@ -14,6 +14,9 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.DigestOutputStream;
+import java.nio.file.LinkOption;
+import link.sharedworld.util.AtomicJsonFile;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -96,7 +99,12 @@ public final class SharedWorldPack {
         long metadataSize = layout.metadataSize();
         List<PackEntryHeader> headers = layout.headers();
 
-        try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(target)))) {
+        Path destination = target.toAbsolutePath().normalize();
+        Path temp = Files.createTempFile(destination.getParent(), ".twp-pack-build-", ".tmp");
+        MessageDigest packDigest = LocalWorldHasher.newSha256();
+        try {
+          try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
+                  new DigestOutputStream(Files.newOutputStream(temp), packDigest)))) {
             output.writeInt(MAGIC);
             output.writeInt(VERSION);
             output.writeInt(headers.size());
@@ -117,15 +125,15 @@ public final class SharedWorldPack {
                 writeEntryBody(output, header.entry());
                 currentOffset = header.offset() + header.entry().size();
             }
+          }
+          long size = Files.size(temp);
+          if (size != layout.packSize()) throw new IOException("Pack size differs from computed layout.");
+          String hash = HexFormat.of().formatHex(packDigest.digest());
+          AtomicJsonFile.replace(temp, destination);
+          return new LocalPackDescriptorDto(packId, hash, size, headers.size(), packedManifest(headers));
+        } finally {
+          AtomicJsonFile.deleteQuietly(temp);
         }
-
-        return new LocalPackDescriptorDto(
-                packId,
-                LocalWorldHasher.hashFile(target),
-                Files.size(target),
-                headers.size(),
-                packedManifest(headers)
-        );
     }
 
     /**
@@ -139,7 +147,8 @@ public final class SharedWorldPack {
             return;
         }
         long copied = 0L;
-        try (BufferedInputStream input = new BufferedInputStream(Files.newInputStream(entry.sourcePath()))) {
+        MessageDigest memberDigest = LocalWorldHasher.newSha256();
+        try (BufferedInputStream input = new BufferedInputStream(Files.newInputStream(entry.sourcePath(), LinkOption.NOFOLLOW_LINKS))) {
             byte[] buffer = new byte[16 * 1024];
             int read;
             while ((read = input.read(buffer)) >= 0) {
@@ -149,12 +158,17 @@ public final class SharedWorldPack {
                 if (copied + read > entry.size()) {
                     throw new IOException("SharedWorld pack entry " + entry.relativePath() + " grew while packing (expected " + entry.size() + " bytes).");
                 }
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Pack build cancelled.");
+                memberDigest.update(buffer, 0, read);
                 output.write(buffer, 0, read);
                 copied += read;
             }
         }
         if (copied != entry.size()) {
             throw new IOException("SharedWorld pack entry " + entry.relativePath() + " changed size while packing (expected " + entry.size() + " bytes, read " + copied + ").");
+        }
+        if (!entry.hash().equals(HexFormat.of().formatHex(memberDigest.digest()))) {
+            throw new IOException("SharedWorld pack entry " + entry.relativePath() + " changed content while packing.");
         }
     }
 

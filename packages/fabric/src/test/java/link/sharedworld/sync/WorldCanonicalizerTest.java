@@ -128,6 +128,20 @@ final class WorldCanonicalizerTest {
         assertArrayEquals(before, Files.readAllBytes(world.resolve("level.dat")));
     }
 
+    @Test
+    void symbolicLinksAreNotImportedIntoCanonicalSnapshot() throws Exception {
+        Path outside = Files.writeString(tempDir.resolve("outside"), "private");
+        Path world = Files.createDirectory(tempDir.resolve("world"));
+        try {
+            Files.createSymbolicLink(world.resolve("linked"), outside);
+        } catch (UnsupportedOperationException | java.io.IOException failure) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symbolic links unavailable");
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> WorldCanonicalizer.scanCanonical(world, HOST_UUID));
+        assertEquals("private", Files.readString(outside));
+    }
+
     private static void writePreparedFiles(List<PreparedWorldFile> files, Path targetRoot) throws Exception {
         for (PreparedWorldFile file : files) {
             Path target = targetRoot.resolve(file.relativePath().replace('/', java.io.File.separatorChar));

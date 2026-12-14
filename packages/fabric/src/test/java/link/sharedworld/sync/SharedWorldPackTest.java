@@ -191,4 +191,29 @@ final class SharedWorldPackTest {
         assertThrows(IOException.class, () -> SharedWorldPack.extract(pack, tempDir.resolve("extract")));
         org.junit.jupiter.api.Assertions.assertFalse(Files.exists(tempDir.resolve("escaped.txt")));
     }
+    @Test
+    void sameSizeRewriteCannotPublishInconsistentPack() throws Exception {
+        PreparedWorldFile file = preparedFile("data/foo.txt", "before".getBytes());
+        Path pack = tempDir.resolve("stable.pack");
+        SharedWorldPack.buildPack(List.of(file), pack);
+        byte[] original = Files.readAllBytes(pack);
+        Files.writeString(file.sourcePath(), "after!");
+        IOException failure = assertThrows(IOException.class, () -> SharedWorldPack.buildPack(List.of(file), pack));
+        assertEquals("SharedWorld pack entry data/foo.txt changed content while packing.", failure.getMessage());
+        assertArrayEquals(original, Files.readAllBytes(pack));
+        try (var listing = Files.list(tempDir)) {
+            org.junit.jupiter.api.Assertions.assertFalse(listing.anyMatch(p -> p.getFileName().toString().startsWith(".twp-pack-build-")));
+        }
+    }
+
+    @Test
+    void streamingPackDigestMatchesIndependentFileHash() throws Exception {
+        byte[] bytes = new byte[128 * 1024 + 19];
+        new java.util.Random(42).nextBytes(bytes);
+        PreparedWorldFile file = preparedFile("region/r.0.0.mca", bytes);
+        Path target = tempDir.resolve("streamed.pack");
+        var descriptor = SharedWorldPack.buildPack(List.of(file), target);
+        assertEquals(LocalWorldHasher.hashFile(target), descriptor.hash());
+        assertEquals(Files.size(target), descriptor.size());
+    }
 }
