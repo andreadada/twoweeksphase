@@ -21,8 +21,12 @@ jobs:
       - name: Check production engine and local storage
         working-directory: packages/server
         run: |
-          cargo check --locked -p swcore -p swctl
+          cargo check --locked -p swcore -p swctl --no-default-features
           cargo test --locked -p sw-core --lib storage::fs
+          cargo test --locked -p sw-http --test local_storage_boundary
+      - name: Validate explicitly opted-in legacy test harness
+        working-directory: packages/server
+        run: cargo check --locked -p swcore --features testkit
   loader:
     runs-on: ubuntu-latest
     timeout-minutes: 45

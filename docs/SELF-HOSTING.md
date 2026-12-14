@@ -7,3 +7,5 @@ After the engine import and tests, build from the repository root with `docker b
 Set the same trusted API URL on each client in the client settings. Empty URL defaults to http://127.0.0.1:8787. Use e4mc or a configured direct/VPN gameplay address independently of storage. No commercial relay authorization is implied. Test a disposable world, initial import, crash, final sync, host handoff and backup restore before playing with important worlds.
 
 The production engine does not create Google Drive or S3 clients at bootstrap. External storage links are not mounted; the authenticated storage summary only accepts the current local wire value. The local database for a fresh deployment is `twoweeksphase.db`.
+
+The local filesystem provider accepts only unlinked local bindings. Keep the blob directory on an operator-controlled persistent filesystem with no untrusted local writers or symlink descendants. Uploads use unique staging files and publish completed bytes; cancellation and errors clean temporary files. Use one backend instance per data volume. Test the actual storage filesystem and backup restoration before enabling real worlds.
