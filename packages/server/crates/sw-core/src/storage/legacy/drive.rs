@@ -36,14 +36,7 @@ const DEFAULT_MAX_UPLOAD_STARTS_PER_SECOND: i64 = 3;
 
 /// The terminal, actionable answer for a full Drive: shipped clients never
 /// retry a 403 and render this message verbatim.
-pub fn drive_storage_full_error() -> HttpError {
-    HttpError::new(
-        403,
-        "drive_storage_full",
-        "Your Google Drive is full. Free up space in Drive or delete old SharedWorld backups, then try again.",
-    )
-}
-
+pub use super::drive_storage_full_error;
 /// A Drive failure carrying the upstream facts the classifier needs
 /// (`HttpError.upstreamStatus` / `upstreamBody` in the TS port).
 #[derive(Debug, Clone)]

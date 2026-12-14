@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-testkit = []
+testkit = ["sw-core/legacy-storage"]
 
 [dependencies]
 anyhow = "1.0.104"

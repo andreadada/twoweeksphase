@@ -28,7 +28,7 @@ use crate::http_error::{HttpError, HttpResult};
 use crate::ids::random_id;
 use crate::request::RequestContext;
 use crate::stamp::{verify_blob_stamp, verify_download_stamp};
-use crate::storage::drive::drive_storage_full_error;
+use crate::storage::drive_storage_full_error;
 use crate::storage::{
     parse_single_byte_range, BodyStream, PutBody, ResumableProbe, ResumableUploadCapable, StoredBlob,
 };

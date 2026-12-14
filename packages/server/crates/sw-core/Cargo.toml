@@ -6,6 +6,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+# Historical providers are available only to the compatibility test harness.
+legacy-storage = []
+
 [dependencies]
 aes-gcm = "0.11.0"
 anyhow = "1.0.104"
