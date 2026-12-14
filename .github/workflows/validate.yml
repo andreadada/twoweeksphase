@@ -24,6 +24,7 @@ jobs:
           cargo check --locked -p swcore -p swctl --no-default-features
           cargo test --locked -p sw-core --lib storage::fs
           cargo test --locked -p sw-http --test local_storage_boundary
+          cargo test --locked -p sw-http --test host_fencing_http
       - name: Validate explicitly opted-in legacy test harness
         working-directory: packages/server
         run: cargo check --locked -p swcore --features testkit
@@ -88,4 +89,4 @@ jobs:
         if: matrix.loader == 'Forge'
         working-directory: ${{ matrix.dir }}
         run: |
-          bash gradlew --no-daemon -PsharedworldMcBucket=1.20.1 -PsharedworldSkipDevHelperRuntime=true test --tests 'link.sharedworld.sync.SharedWorldPackTest' --tests 'link.sharedworld.sync.SafeWorldPathTest' --tests 'link.sharedworld.sync.ArtifactDeltaEngine*Test' --tests 'link.sharedworld.sync.VerifiedPackCacheTest' --tests 'link.sharedworld.integration.JoinTargetValidationTest' --tests 'link.sharedworld.screen.CreateWizardModelTest' --tests 'link.sharedworld.screen.SharedWorldCreateFlowTest' --tests 'link.sharedworld.util.AtomicJsonFileTest' --tests 'link.sharedworld.sync.WorldScanCacheTest' --tests 'link.sharedworld.sync.WorldCanonicalizerTest' --tests 'link.sharedworld.SharedWorldRecoveryStoreTest' --tests 'link.sharedworld.host.SharedWorldHostRecoveryStoreTest' --tests 'link.sharedworld.host.SharedWorldReleaseStoreTest'
+          bash gradlew --no-daemon -PsharedworldMcBucket=1.20.1 -PsharedworldSkipDevHelperRuntime=true test --tests 'link.sharedworld.sync.SharedWorldPackTest' --tests 'link.sharedworld.sync.SafeWorldPathTest' --tests 'link.sharedworld.sync.ArtifactDeltaEngine*Test' --tests 'link.sharedworld.sync.VerifiedPackCacheTest' --tests 'link.sharedworld.integration.JoinTargetValidationTest' --tests 'link.sharedworld.screen.CreateWizardModelTest' --tests 'link.sharedworld.screen.SharedWorldCreateFlowTest' --tests 'link.sharedworld.screen.InitialSnapshotUploadPipelineTest' --tests 'link.sharedworld.util.AtomicJsonFileTest' --tests 'link.sharedworld.sync.WorldScanCacheTest' --tests 'link.sharedworld.sync.WorldCanonicalizerTest' --tests 'link.sharedworld.SharedWorldRecoveryStoreTest' --tests 'link.sharedworld.host.SharedWorldHostRecoveryStoreTest' --tests 'link.sharedworld.host.SharedWorldReleaseStoreTest'

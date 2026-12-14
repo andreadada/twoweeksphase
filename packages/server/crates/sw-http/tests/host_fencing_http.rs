@@ -1,0 +1,219 @@
+//! Actual public HTTP router + SQLite + filesystem. No legacy providers,
+//! external credentials or test-only HTTP routes are involved.
+use std::path::PathBuf;
+use std::sync::Arc;
+use serde_json::{json, Value};
+use sw_core::Config;
+use sw_http::bootstrap::{build_inner, open_db, BootOptions};
+use sw_http::{build_router, AppState};
+
+struct Sandbox(PathBuf);
+impl Sandbox {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("twp-fencing-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Server {
+    base: String,
+    client: reqwest::Client,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Server {
+    async fn start(root: &Sandbox) -> Self {
+        let mut config = Config::dev();
+        config.test_routes = false;
+        config.fs_blob_root = Some(root.0.join("blobs"));
+        let config = Arc::new(config);
+        let opts = BootOptions {
+            config: config.clone(),
+            db_path: Some(root.0.join("twoweeksphase.db")),
+            db_readers: 1,
+            start_realtime_loops: false,
+            seed_test_players: true,
+        };
+        let db = open_db(&opts).unwrap();
+        let inner = build_inner(&opts, db, None).await.unwrap();
+        let app = build_router(AppState::new(inner, config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10))
+            .build().unwrap();
+        Self { base, client, task }
+    }
+
+    async fn login(&self, uuid: &str, name: &str) -> String {
+        let response = self.client.post(format!("{}/auth/dev-complete", self.base))
+            .json(&json!({"playerUuid":uuid,"playerName":name,"secret":"dev-secret"}))
+            .send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()["token"].as_str().unwrap().to_owned()
+    }
+
+    async fn post(&self, path: &str, session: &str, body: Value) -> (u16, Value) {
+        let response = self.client.post(format!("{}{path}", self.base))
+            .header("x-sharedworld-version", "0.5.5")
+            .bearer_auth(session).json(&body).send().await.unwrap();
+        let status = response.status().as_u16();
+        let body = response.json().await.unwrap();
+        (status, body)
+    }
+
+    async fn get(&self, path: &str, session: &str) -> (u16, Value) {
+        let response = self.client.get(format!("{}{path}", self.base))
+            .header("x-sharedworld-version", "0.5.5")
+            .bearer_auth(session).send().await.unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap())
+    }
+
+    async fn create(&self, session: &str) -> (String, Value) {
+        let (status, body) = self.post("/worlds", session, json!({"name":"Fencing test world"})).await;
+        assert_eq!(status, 201, "{body}");
+        (body["world"]["id"].as_str().unwrap().to_owned(), body["initialUploadAssignment"].clone())
+    }
+
+    async fn join(&self, world: &str, owner: &str, guest: &str) {
+        let (status, body) = self.post(&format!("/worlds/{world}/invites"), owner, json!({})).await;
+        assert_eq!(status, 201, "{body}");
+        let (status, body) = self.post("/invites/redeem", guest, json!({"code":body["code"]})).await;
+        assert_eq!(status, 200, "{body}");
+    }
+
+    async fn world_post(&self, world: &str, route: &str, session: &str, body: Value) -> (u16, Value) {
+        self.post(&format!("/worlds/{world}/{route}"), session, body).await
+    }
+
+    async fn runtime(&self, world: &str, session: &str) -> Value {
+        let (status, body) = self.get(&format!("/worlds/{world}/runtime"), session).await;
+        assert_eq!(status, 200, "{body}");
+        body
+    }
+
+    async fn stop(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+}
+
+fn authority(assignment: &Value) -> Value {
+    json!({"runtimeEpoch":assignment["runtimeEpoch"],"hostToken":assignment["hostToken"]})
+}
+
+fn heartbeat(assignment: &Value, target: &str) -> Value {
+    json!({"runtimeEpoch":assignment["runtimeEpoch"],"hostToken":assignment["hostToken"],"joinTarget":target})
+}
+
+fn release(assignment: &Value, graceful: bool) -> Value {
+    json!({"runtimeEpoch":assignment["runtimeEpoch"],"hostToken":assignment["hostToken"],"graceful":graceful})
+}
+
+fn assert_ok(result: (u16, Value)) -> Value {
+    assert_eq!(result.0, 200, "{}", result.1);
+    result.1
+}
+
+fn assert_denied(result: (u16, Value)) {
+    assert!((400..500).contains(&result.0), "Expected client error: {} {}", result.0, result.1);
+}
+
+#[tokio::test]
+async fn simultaneous_takeover_mints_only_one_new_authority_and_fences_old_host() {
+    let root = Sandbox::new();
+    let server = Server::start(&root).await;
+    let owner = server.login("owner-uuid", "Owner").await;
+    let guest = server.login("guest-uuid", "Guest").await;
+    let third = server.login("third-uuid", "Third").await;
+    let (world, old) = server.create(&owner).await;
+    server.join(&world, &owner, &guest).await;
+    server.join(&world, &owner, &third).await;
+    let initial = assert_ok(server.world_post(&world, "heartbeat", &owner, heartbeat(&old, "join.example:25565")).await);
+    assert_eq!(initial["phase"], "host-live");
+    // Neither a second member nor a token copied from the original host
+    // permits a second live host.
+    let joined = assert_ok(server.world_post(&world, "session/enter", &guest, json!({})).await);
+    assert_eq!(joined["action"], "connect");
+    assert!(joined["assignment"].is_null());
+    assert_denied(server.world_post(&world, "heartbeat", &guest, heartbeat(&old, "guest.example:25565")).await);
+    assert_ok(server.world_post(&world, "begin-finalization", &owner, authority(&old)).await);
+    assert_ok(server.world_post(&world, "release-host", &owner, release(&old, true)).await);
+    let (a, b) = tokio::join!(
+        server.world_post(&world, "session/enter", &guest, json!({})),
+        server.world_post(&world, "session/enter", &third, json!({}))
+    );
+    let a = assert_ok(a);
+    let b = assert_ok(b);
+    let (winner, loser, assignment, waiting) = if a["action"] == "host" {
+        (&guest, &third, &a["assignment"], &b)
+    } else {
+        assert_eq!(b["action"], "host");
+        (&third, &guest, &b["assignment"], &a)
+    };
+    assert_eq!(waiting["action"], "wait");
+    assert!(waiting["assignment"].is_null());
+    assert!(assignment["runtimeEpoch"].as_i64().unwrap() > old["runtimeEpoch"].as_i64().unwrap());
+    assert_ne!(assignment["hostToken"], old["hostToken"]);
+    assert_denied(server.world_post(&world, "heartbeat", loser, heartbeat(assignment, "wrong.example:25565")).await);
+    assert_ok(server.world_post(&world, "heartbeat", winner, heartbeat(assignment, "new.example:25565")).await);
+
+    for route in ["heartbeat", "begin-finalization", "uploads/prepare", "uploads/finalize-snapshot"] {
+        let response = server.world_post(&world, route, &owner, authority(&old)).await;
+        assert!((400..500).contains(&response.0), "{route}: {}", response.1);
+        assert_eq!(response.1["error"], "host_not_active", "{route}");
+    }
+    assert_denied(server.world_post(&world, "release-host", &owner, release(&old, false)).await);
+    let current = server.runtime(&world, winner).await;
+    assert_eq!(current["runtimeEpoch"], assignment["runtimeEpoch"]);
+    assert_eq!(current["hostUuid"], assignment["playerUuid"]);
+    assert_eq!(current["phase"], "host-live");
+    assert_eq!(current["joinTarget"], "new.example:25565");
+}
+
+#[tokio::test]
+async fn unclean_release_warning_survives_backend_restart_and_requires_acknowledgement() {
+    let root = Sandbox::new();
+    let mut server = Server::start(&root).await;
+    let owner = server.login("owner-uuid", "Owner").await;
+    let guest = server.login("guest-uuid", "Guest").await;
+    let (world, old) = server.create(&owner).await;
+    server.join(&world, &owner, &guest).await;
+    assert_ok(server.world_post(&world, "heartbeat", &owner, heartbeat(&old, "join.example:25565")).await);
+    assert_ok(server.world_post(&world, "begin-finalization", &owner, authority(&old)).await);
+    assert_ok(server.world_post(&world, "release-host", &owner, release(&old, false)).await);
+    server.stop().await;
+    drop(server);
+
+    // Reopen the same real SQLite data and log in again. No in-memory test
+    // coordinator survives between these two server instances.
+    let server = Server::start(&root).await;
+    let owner = server.login("owner-uuid", "Owner").await;
+    let guest = server.login("guest-uuid", "Guest").await;
+    let warn = assert_ok(server.world_post(&world, "session/enter", &guest, json!({})).await);
+    assert_eq!(warn["action"], "warn-host");
+    assert!(warn["assignment"].is_null());
+    assert_eq!(warn["runtime"]["uncleanShutdownWarning"]["hostUuid"], "owner-uuid");
+    let accepted = assert_ok(server.world_post(&world, "session/enter", &guest,
+        json!({"acknowledgeUncleanShutdown":true})).await);
+    assert_eq!(accepted["action"], "host");
+    let new = &accepted["assignment"];
+    assert!(new["runtimeEpoch"].as_i64().unwrap() > old["runtimeEpoch"].as_i64().unwrap());
+    assert_denied(server.world_post(&world, "heartbeat", &owner, heartbeat(&old, "old.example:25565")).await);
+    assert_ok(server.world_post(&world, "heartbeat", &guest, heartbeat(new, "new.example:25565")).await);
+    let runtime = server.runtime(&world, &guest).await;
+    assert_eq!(runtime["hostUuid"], "guest-uuid");
+    assert_eq!(runtime["runtimeEpoch"], new["runtimeEpoch"]);
+}
