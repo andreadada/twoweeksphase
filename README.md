@@ -19,3 +19,4 @@ The internal R2 wire identifier still means filesystem storage, and legacy exter
 Production bootstrap now instantiates the filesystem provider directly (or an explicit operator-supplied extension), not a multi-provider router. Legacy implementations remain for test compatibility in a separate source directory and are not compiled by the normal engine build. New local blob writes validate the key and declared length, use distinct temporary files and publish only completed bodies.
 
 - [Development candidate packaging for closed testing](docs/BETA-CANDIDATE.md)
+- [Standalone two-player acceptance](SETUP.md) and [release status](TODO.md)
