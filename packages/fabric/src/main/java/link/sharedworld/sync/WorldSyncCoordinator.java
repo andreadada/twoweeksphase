@@ -1,6 +1,7 @@
 package link.sharedworld.sync;
 
 import link.sharedworld.SharedWorldDevSessionBridge;
+import link.sharedworld.SharedWorldText;
 import link.sharedworld.api.SharedWorldApiClient;
 import link.sharedworld.api.SharedWorldModels.DownloadPlanDto;
 import link.sharedworld.api.SharedWorldModels.LocalFileDescriptorDto;
@@ -207,9 +208,9 @@ public final class WorldSyncCoordinator {
     /**
      * True when the working copy's packs differ from the hashes recorded at
      * its last sync or upload; i.e. it holds progress no published snapshot
-     * has. Answered from the scan cache when nothing changed (no pack bodies
-     * are built for cached packs); a missing sidecar counts as changed, the
-     * conservative answer for a decision about overwriting local data.
+     * has. Hash actual file contents before authorizing an overwrite. Pack
+     * descriptors with identical member hashes can still reuse the cache. A
+     * missing baseline counts as changed.
      */
     public boolean hasLocalChangesSinceBaseline(String worldId, Path worldDirectory, String hostPlayerUuid) throws IOException, InterruptedException {
         Map<String, String> baseline = this.worldStore.baselineHashes(worldId);
@@ -220,7 +221,7 @@ public final class WorldSyncCoordinator {
         WorldSyncSupport.ScannedArtifacts scanned = null;
         try {
             scanned = WorldSyncSupport.ScannedArtifacts.split(
-                    WorldCanonicalizer.scanCanonical(worldDirectory, hostPlayerUuid, scanCache), scanCache);
+                    WorldCanonicalizer.scanCanonical(worldDirectory, hostPlayerUuid), scanCache);
             Set<String> seen = new HashSet<>();
             for (WorldSyncSupport.LazyArtifact artifact : scanned.all()) {
                 seen.add(artifact.packId());
@@ -306,11 +307,11 @@ public final class WorldSyncCoordinator {
         var lock = workingCopyLock(worldId);
         lock.lockInterruptibly();
         try {
-            if (!stillGuest.getAsBoolean() || Files.exists(this.worldStore.localChangesFile(worldId))) {
+            if (!stillGuest.getAsBoolean() || this.worldStore.localChangesPending(worldId)) {
                 return false;
             }
             ensureWorkingCopyLocked(worldId, hostPlayerUuid, false, progressListener,
-                    () -> stillGuest.getAsBoolean() && !Files.exists(this.worldStore.localChangesFile(worldId)));
+                    () -> stillGuest.getAsBoolean() && !this.worldStore.localChangesPending(worldId));
             return true;
         } finally {
             lock.unlock();
@@ -326,7 +327,8 @@ public final class WorldSyncCoordinator {
         var lock = workingCopyLock(worldId);
         lock.lockInterruptibly();
         try {
-            return ensureWorkingCopyLocked(worldId, hostPlayerUuid, materializeHostPlayer, progressListener, () -> true);
+            return ensureWorkingCopyLocked(worldId, hostPlayerUuid, materializeHostPlayer, progressListener,
+                    () -> !this.worldStore.localChangesPending(worldId));
         } finally {
             lock.unlock();
         }
@@ -334,6 +336,9 @@ public final class WorldSyncCoordinator {
 
     private Path ensureWorkingCopyLocked(String worldId, String hostPlayerUuid, boolean materializeHostPlayer, WorldSyncProgressListener progressListener,
                                          java.util.function.BooleanSupplier mayApply) throws IOException, InterruptedException {
+        if (this.worldStore.localChangesPending(worldId)) {
+            throw new IOException(SharedWorldText.string("screen.sharedworld.local_changes_sync_blocked"));
+        }
         this.worldStore.ensureWorldContainer(worldId);
         Path worldDirectory = this.worldStore.workingCopy(worldId);
         Files.createDirectories(worldDirectory);

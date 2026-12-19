@@ -2,15 +2,19 @@ package link.sharedworld.sync;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
+import link.sharedworld.SharedWorldText;
+import link.sharedworld.util.AtomicJsonFile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.storage.LevelStorageSource;
 
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
@@ -217,18 +221,33 @@ public final class ManagedWorldStore {
         return this.worldContainer(worldId).resolve(LOCAL_CHANGES_FILE);
     }
 
-    /** The marker, or null when absent or unreadable (unreadable degrades to "no claim", never to a failure). */
-    public LocalChangesMarker localChanges(String worldId) {
+    /** Includes unreadable or invalid markers: background sync must preserve the copy. */
+    public boolean localChangesPending(String worldId) {
+        return !Files.notExists(this.localChangesFile(worldId), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /** Absence is safe. Unreadable state cannot authorize replacing the working copy. */
+    public LocalChangesMarker localChanges(String worldId) throws IOException {
         Path file = this.localChangesFile(worldId);
-        if (!Files.exists(file)) {
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw unreadableLocalChanges(null);
+        }
+        try (Reader reader = new InputStreamReader(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), StandardCharsets.UTF_8)) {
             LocalChangesMarker parsed = BASELINE_GSON.fromJson(reader, LocalChangesMarker.class);
-            return parsed == null || parsed.hostPlayerUuid() == null ? null : parsed;
+            if (parsed != null && parsed.hostPlayerUuid() != null && !parsed.hostPlayerUuid().isBlank()) {
+                return parsed;
+            }
         } catch (IOException | RuntimeException exception) {
-            return null;
+            throw unreadableLocalChanges(exception);
         }
+        throw unreadableLocalChanges(null);
+    }
+
+    private static IOException unreadableLocalChanges(Throwable cause) {
+        return new IOException(SharedWorldText.string("screen.sharedworld.local_changes_unreadable"), cause);
     }
 
     /** Idempotent: an existing marker keeps its original {@code since}. */
@@ -236,13 +255,7 @@ public final class ManagedWorldStore {
         if (this.localChanges(worldId) != null) {
             return;
         }
-        Path file = this.localChangesFile(worldId);
-        Files.createDirectories(file.getParent());
-        Path tempFile = file.resolveSibling(file.getFileName() + ".tmp");
-        try (Writer writer = Files.newBufferedWriter(tempFile, StandardCharsets.UTF_8)) {
-            BASELINE_GSON.toJson(new LocalChangesMarker(hostPlayerUuid, since), LocalChangesMarker.class, writer);
-        }
-        moveAtomicallyOrReplace(tempFile, file);
+        AtomicJsonFile.write(this.localChangesFile(worldId), BASELINE_GSON, new LocalChangesMarker(hostPlayerUuid, since));
     }
 
     public void clearLocalChanges(String worldId) throws IOException {

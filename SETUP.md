@@ -6,3 +6,5 @@
 4. Repeat with an interrupted upload, an unexpected host exit and reconnection. Verify the last complete snapshot remains playable, a stale host cannot publish, and the original local unsynchronized work remains available for recovery.
 5. Stop the test backend, create and verify an offline backup, and restore it into a new volume. Start the isolated restored backend, open the world in Minecraft and check the same markers and inventories.
 6. Record the engine commit, JAR checksum, loader, exact Minecraft version, connection method, steps and results. Keep logs private and redact account data and tokens before sharing. Repeat on each combination for which runtime compatibility will be claimed.
+
+If the mod reports unreadable local recovery information, close Minecraft and copy the entire `twoweeksphase/worlds/<world-id>/` folder somewhere safe. The folder contains the working save, its sync metadata and the recovery marker. Keep those together for recovery. To resume from the shared snapshot using a fresh local copy, first verify the separate copy and then move the old world folder out of the managed directory while Minecraft is closed.

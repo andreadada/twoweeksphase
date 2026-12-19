@@ -332,6 +332,8 @@
   "screen.sharedworld.takeover_countdown": "Pasando al siguiente jugador en %ss...",
   "screen.sharedworld.progress.uploading_local_changes": "Subiendo los cambios sin guardar de tu última sesión",
   "screen.sharedworld.local_changes_title": "Cambios sin guardar en este ordenador",
+  "screen.sharedworld.local_changes_unreadable": "No se pudo leer la información de recuperación. El mundo se ha conservado. Copia la carpeta del mundo antes de intentar recuperarlo.",
+  "screen.sharedworld.local_changes_sync_blocked": "Este mundo local puede tener cambios sin publicar. Termina la sesión y sincronízalo, o copia la carpeta del mundo antes de intentar recuperarlo.",
   "screen.sharedworld.local_changes_body": "Tu última sesión como anfitrión de '%s' terminó sin subir sus cambios (desde %s). Desde entonces, otra persona ha alojado el mundo y la copia compartida ha avanzado.\n\nSubir los míos: tus cambios pasan a ser la copia de seguridad más reciente; la otra versión sigue disponible en Copias de seguridad.\n\nDescartar los míos: tus cambios sin guardar se eliminan y se descarga la copia compartida.",
   "screen.sharedworld.local_changes_upload": "Subir mis cambios",
   "screen.sharedworld.local_changes_discard": "Descartar mis cambios...",

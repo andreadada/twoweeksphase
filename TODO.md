@@ -3,7 +3,7 @@
 | Area | In the repository | Still to verify or complete |
 |---|---|---|
 | Standalone installation | MIT mod, Rust backend, local storage, Docker and Coolify, operator-supplied backend URL | Fresh installation with two clients on different networks and a trusted HTTPS origin |
-| Synchronization and recovery | Initial import, incremental sync, single host lease, stale host rejection and local recovery markers | Real handoff, inventory and world changes, interrupted upload, network loss and reconnection |
+| Synchronization and recovery | Initial import, incremental sync, single host lease, stale host rejection and local recovery markers. Unreadable markers stop host startup, and pending markers block export and background downloads. Recovery verifies actual file bytes before replacing or publishing a local copy. | Real handoff, inventory and world changes, interrupted upload, network loss and reconnection |
 | Backup and recovery | Offline SQLite, keys and blob backup with a volume lock, verification and isolated restore | Load and play a restored world in Minecraft |
 | Compatibility | Version 0.5.7; GitHub Actions builds and checks production JARs for 13 Fabric, Forge and NeoForge targets | Generate an opt-in beta bundle and record actual Minecraft runtime coverage per target |
 | Source separation | Local storage provider in production; external providers isolated in the explicitly enabled legacy test harness | Review remaining legacy code and provider wire identifier before removing them; coordinate changes with the private engine consumer |

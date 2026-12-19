@@ -4,13 +4,17 @@ import link.sharedworld.api.SharedWorldApiClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -97,6 +101,28 @@ final class WorldSyncCoordinatorLocalChangesTest {
     }
 
     @Test
+    void conflictCheckReadsFileContentsEvenWhenCachedSizeAndTimestampStillMatch() throws Exception {
+        ManagedWorldStore store = new ManagedWorldStore(this.tempDir.resolve("managed"));
+        Path workingCopy = seedWorld(store);
+        Path scoreboard = workingCopy.resolve("data/scoreboard.dat");
+        FileTime oldTime = FileTime.fromMillis(37_000L);
+        Files.setLastModifiedTime(scoreboard, oldTime);
+        baselineFromCurrent(store, workingCopy);
+        String oldHash = LocalWorldHasher.hashFile(scoreboard);
+        var cache = WorldScanCache.load(store.scanCacheFile(WORLD_ID));
+        long storedTime = Files.getLastModifiedTime(scoreboard).toMillis();
+        long size = Files.size(scoreboard);
+        cache.recordFileHash("data/scoreboard.dat", size, storedTime, oldHash);
+        cache.save();
+
+        Files.writeString(scoreboard, "data-v2");
+        Files.setLastModifiedTime(scoreboard, oldTime);
+        assertEquals(oldHash, cache.cachedFileHash("data/scoreboard.dat", Files.size(scoreboard),
+                Files.getLastModifiedTime(scoreboard).toMillis()));
+        assertTrue(coordinator(store).hasLocalChangesSinceBaseline(WORLD_ID, workingCopy, HOST_UUID));
+    }
+
+    @Test
     void theLocalChangesMarkerRoundTripsAndKeepsItsFirstTimestamp() throws Exception {
         ManagedWorldStore store = new ManagedWorldStore(this.tempDir.resolve("managed"));
         assertNull(store.localChanges(WORLD_ID));
@@ -109,11 +135,14 @@ final class WorldSyncCoordinatorLocalChangesTest {
         assertFalse(store.localChangesFile(WORLD_ID).startsWith(store.workingCopy(WORLD_ID)));
         store.clearLocalChanges(WORLD_ID);
         assertNull(store.localChanges(WORLD_ID));
-        // Unreadable degrades to "no claim".
+        // Corrupt metadata cannot authorize replacing the local world.
         Files.writeString(store.localChangesFile(WORLD_ID), "{not json");
-        assertNull(store.localChanges(WORLD_ID));
+        assertThrows(IOException.class, () -> store.localChanges(WORLD_ID));
+        assertThrows(IOException.class,
+                () -> store.markLocalChanges(WORLD_ID, HOST_UUID, "2026-08-17T11:00:00Z"));
+        assertTrue(store.localChangesPending(WORLD_ID));
+        assertEquals("{not json", Files.readString(store.localChangesFile(WORLD_ID)));
         // A reset working copy carries no claim either.
-        store.markLocalChanges(WORLD_ID, HOST_UUID, "2026-08-17T10:00:00Z");
         store.resetWorkingCopy(WORLD_ID);
         assertNull(store.localChanges(WORLD_ID));
     }

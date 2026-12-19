@@ -450,7 +450,7 @@ final class WorldSyncCoordinatorDownloadTest {
     }
 
     @Test
-    void appliedDownloadSeedsTheScanCacheSoTheNextPlanRequestTrustsIt() throws Exception {
+    void appliedDownloadPersistsVerifiedFileHashesForPlanning() throws Exception {
         ManagedWorldStore worldStore = new ManagedWorldStore(this.tempDir.resolve("managed-seeded"));
         Path workingCopy = worldStore.workingCopy(WORLD_ID);
         BuiltPack pack = buildPackArtifact(SharedWorldPack.PACK_ID, Map.of("data/icon.png", "downloaded-bytes".getBytes()));
@@ -481,13 +481,7 @@ final class WorldSyncCoordinatorDownloadTest {
             Path downloadedFile = workingCopy.resolve("data").resolve("icon.png");
             assertArrayEquals("downloaded-bytes".getBytes(), Files.readAllBytes(downloadedFile));
 
-            // Hash-verified downloads seed the scan cache, so the next plan
-            // request must report the verified hash from the cache without
-            // reading contents: same size, same mtime, different bytes stays
-            // invisible to it.
-            var originalMtime = Files.getLastModifiedTime(downloadedFile);
-            Files.write(downloadedFile, "TAMPERED-BYTES!!".getBytes());
-            Files.setLastModifiedTime(downloadedFile, originalMtime);
+            assertTrue(Files.readString(worldStore.scanCacheFile(WORLD_ID)).contains(downloadedFileHash));
 
             coordinator.ensureSynchronizedWorkingCopy(WORLD_ID, HOST_UUID);
             assertTrue(
@@ -653,14 +647,16 @@ final class WorldSyncCoordinatorDownloadTest {
     }
 
     @Test
-    void unreadableLocalChangesMarkerStillBlocksGuestOverwrite() throws Exception {
+    void unreadableLocalChangesMarkerBlocksGuestAndExportDownloads() throws Exception {
         ManagedWorldStore store = new ManagedWorldStore(tempDir.resolve("managed-unpublished"));
         writeFile(store.workingCopy(WORLD_ID), "data/keep.txt", "unpublished".getBytes());
         Files.writeString(store.localChangesFile(WORLD_ID), "{broken");
         try (SyncTestHttpServer server = new SyncTestHttpServer()) {
             var coordinator = new WorldSyncCoordinator(server.apiClient(), store);
             assertFalse(coordinator.warmGuestCopy(WORLD_ID, HOST_UUID, () -> true, null));
+            assertThrows(IOException.class, () -> coordinator.ensureSynchronizedWorkingCopy(WORLD_ID, HOST_UUID));
             assertEquals("unpublished", Files.readString(store.workingCopy(WORLD_ID).resolve("data/keep.txt")));
+            assertEquals("{broken", Files.readString(store.localChangesFile(WORLD_ID)));
         }
     }
 

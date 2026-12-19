@@ -154,6 +154,27 @@ final class SharedWorldHostingManagerTest {
     }
 
     @Test
+    void corruptLocalChangesMarkerStopsHostStartupWithoutTouchingTheCopy() throws Exception {
+        ManagedWorldStore worldStore = new ManagedWorldStore(this.tempDir.resolve("managed-unverified"));
+        primeUnreleasedWorkingCopy(worldStore, "world-1", "snapshot-1");
+        Path marker = worldStore.localChangesFile("world-1");
+        Path saved = worldStore.workingCopy("world-1").resolve("level.dat");
+        Files.writeString(marker, "{broken");
+        Files.writeString(saved, "unpublished");
+        RecordingSyncAccess syncAccess = new RecordingSyncAccess(this.tempDir.resolve("prepared-world"));
+        RecordingWorldOpenController worldOpenController = new RecordingWorldOpenController();
+        SharedWorldHostingManager manager = manager(worldStore, syncAccess, worldOpenController, new InMemoryHostRecoveryStore(), worldId -> false);
+
+        primeStartup(manager, world("world-1", "Handoff World", "snapshot-2"), 7L, SharedWorldHostingManager.StartupMode.NORMAL);
+        assertThrows(Exception.class, () -> invokePrepareAndOpen(manager, 7L));
+
+        assertTrue(syncAccess.callOrder.isEmpty());
+        assertEquals(0, worldOpenController.openExistingCalls);
+        assertEquals("unpublished", Files.readString(saved));
+        assertEquals("{broken", Files.readString(marker));
+    }
+
+    @Test
     void unreleasedWorkingCopyBehindAMovedSharedCopyAsksBeforeTouchingAnything() throws Exception {
         ManagedWorldStore worldStore = new ManagedWorldStore(this.tempDir.resolve("managed-conflict"));
         primeUnreleasedWorkingCopy(worldStore, "world-1", "snapshot-1");

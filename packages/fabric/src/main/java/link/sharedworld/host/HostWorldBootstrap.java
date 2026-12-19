@@ -47,12 +47,14 @@ final class HostWorldBootstrap {
         String resolvedHostPlayerUuid = hostPlayerUuid.get();
         // Also renames a pre-0.5.3 "current" working copy to the per-world level id.
         this.worldStore.ensureWorldContainer(world.id());
-        Path worldDirectory;
-        if (recoverLocalCrashState) {
-            worldDirectory = this.worldStore.workingCopy(world.id());
+        Path worldDirectory = this.worldStore.workingCopy(world.id());
+        if (recoverLocalCrashState || publishLocalChangesFirst) {
             if (!Files.exists(worldDirectory)) {
-                throw new IllegalStateException("SharedWorld local crash recovery requires an existing managed working copy.");
+                throw new IllegalStateException("Publishing local progress requires an existing managed working copy.");
             }
+            // Stale stat-based file hashes cannot decide whether this local
+            // progress is already published. A failed upload stops startup.
+            Files.deleteIfExists(this.worldStore.scanCacheFile(world.id()));
             this.syncAccess.uploadSnapshot(
                     world.id(),
                     worldDirectory,
@@ -61,28 +63,15 @@ final class HostWorldBootstrap {
                     hostToken,
                     progressSink::accept
             );
-        } else {
-            if (publishLocalChangesFirst) {
-                // Unpublished progress from a session that never released
-                // cleanly: it becomes the newest backup BEFORE the sync below
-                // is allowed to touch the working copy. A failure here stops
-                // startup with the copy intact (never a download fallback).
-                Path workingCopy = this.worldStore.workingCopy(world.id());
-                if (!Files.exists(workingCopy)) {
-                    throw new IllegalStateException("SharedWorld cannot publish local changes without a managed working copy.");
-                }
-                this.syncAccess.uploadSnapshot(
-                        world.id(),
-                        workingCopy,
-                        resolvedHostPlayerUuid,
-                        runtimeEpoch,
-                        hostToken,
-                        progressSink::accept
-                );
-                if (!isActiveStartupAttempt.test(startupAttemptId)) {
-                    return;
-                }
+            if (!isActiveStartupAttempt.test(startupAttemptId)) {
+                return;
             }
+            if (!recoverLocalCrashState) {
+                // The next step can download only after local progress is published.
+                this.worldStore.clearLocalChanges(world.id());
+            }
+        }
+        if (!recoverLocalCrashState) {
             worldDirectory = this.syncAccess.ensureSynchronizedWorkingCopy(
                     world.id(),
                     resolvedHostPlayerUuid,

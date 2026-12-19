@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -925,10 +926,11 @@ public final class SharedWorldHostingManager {
             lock.lockInterruptibly();
             try {
             if (!isActiveStartupAttempt(startupAttemptId) || this.world != requestedWorld) return;
-            HostRecoveryRecord recoveryRecord = startupRecoveryRecord();
+                ManagedWorldStore.LocalChangesMarker localMarker = this.worldStore.localChanges(requestedWorld.id());
+                HostRecoveryRecord recoveryRecord = startupRecoveryRecord();
             this.startupRecoveringLocalCrash = recoveryRecord != null;
             boolean publishLocalChangesFirst = false;
-            if (recoveryRecord == null && !resolveLocalChangesLane(startupAttemptId, decision)) {
+                if (recoveryRecord == null && !resolveLocalChangesLane(startupAttemptId, decision, localMarker)) {
                 // Prompt raised; the attempt resumes from resolveLocalChanges.
                 return;
             }
@@ -970,14 +972,18 @@ public final class SharedWorldHostingManager {
      * Returns true when startup may proceed; sets
      * {@link #startupPublishingLocalChanges} for the bootstrap.
      */
-    private boolean resolveLocalChangesLane(long startupAttemptId, LocalChangesDecision decision) throws IOException, InterruptedException {
+    private boolean resolveLocalChangesLane(long startupAttemptId, LocalChangesDecision decision,
+                                            ManagedWorldStore.LocalChangesMarker marker) throws IOException, InterruptedException {
         this.startupPublishingLocalChanges = false;
         String worldId = this.world.id();
-        ManagedWorldStore.LocalChangesMarker marker = this.worldStore.localChanges(worldId);
         // A pre-0.5.3 copy the startup pass has not renamed yet still holds the changes.
         this.worldStore.adoptLegacyWorkingCopy(worldId);
         Path workingCopy = this.worldStore.workingCopy(worldId);
-        if (marker == null || !Files.exists(workingCopy)) {
+        if (marker == null) {
+            return true;
+        }
+        if (Files.notExists(workingCopy, LinkOption.NOFOLLOW_LINKS)) {
+            this.worldStore.clearLocalChanges(worldId);
             return true;
         }
         if (decision == LocalChangesDecision.DISCARD_LOCAL) {
