@@ -1,0 +1,32 @@
+name: Companion desktop preview
+on:
+  pull_request:
+    paths:
+      - 'packages/companion/**'
+      - '.github/workflows/companion-desktop.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip wheel --no-deps --wheel-dir dist packages/companion
+      - run: python -m pip install --no-index --find-links dist twoweeksphase-companion-preview
+      - run: twp-companion --help
+      - run: python -c "from twp_companion.bridge import ASSETS; assert (ASSETS / 'index.html').is_file(); import twp_companion.desktop"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-preview-${{ matrix.os }}
+          path: dist/*.whl
+          retention-days: 7
+          if-no-files-found: error

@@ -6,7 +6,7 @@ import os
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote, artifact_fetch
 
 
 def print_json(data):
@@ -84,6 +84,11 @@ def build_parser():
     instance_dashboard.add_argument("--state-after")
     instance_dashboard.add_argument("--mobile-evidence")
     instance_dashboard.add_argument("--output", required=True)
+    fetch = _cache_parser(sub, "cache-fetch", "Fetch approved pinned artifacts from exact reviewed HTTPS sources")
+    fetch.add_argument("--approvals", required=True)
+    fetch.add_argument("--sources", required=True)
+    fetch.add_argument("--confirm-reviewed-downloads", action="store_true")
+    sub.add_parser("desktop", help="Open the local graphical dashboard launcher")
     add = _cache_parser(sub, "cache-add", "Verify and store an explicitly supplied local artifact")
     add.add_argument("--digest", required=True)
     add.add_argument("--file", required=True)
@@ -248,6 +253,9 @@ def execute(args):
         return 0
     if command.startswith("revision-") or command == "runtime-smoke":
         return execute_revision(args)
+    if command == "desktop":
+        from . import desktop
+        return desktop.main()
     if command == "serve-demo":
         bridge.serve(demo.DemoClient(), args.port, demo=True)
         return 0
@@ -318,6 +326,9 @@ def execute(args):
                                          evidence=evidence)
         report.write_new(args.output, instance_report.render(value))
         print("Created private offline instance dashboard.")
+    elif command == "cache-fetch":
+        print_json(artifact_fetch.fetch(descriptor, local_cache, instance.load_approvals(args.approvals),
+                                       instance.read_json(args.sources), confirmed=args.confirm_reviewed_downloads))
     elif command == "cache-add":
         artifact = descriptor.artifacts().get(instance.digest(args.digest))
         if artifact is None:

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "twoweeksphase-companion-preview"
+version = "0.1.0"
+description = "Experimental local TwoWeeksPhase Companion"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+twp-companion = "twp_companion.__main__:main"
+
+[project.gui-scripts]
+twp-desktop = "twp_companion.desktop:main"
+
+[tool.setuptools]
+packages = ["twp_companion"]
+
+[tool.setuptools.package-data]
+twp_companion = ["assets/*.html", "assets/*.css", "assets/*.js"]
