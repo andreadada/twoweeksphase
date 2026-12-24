@@ -147,7 +147,8 @@ def execute(args):
         print_json({"entries": len(value["entries"]), "consistentBackupVerified": False})
         return 0
     if command == "state-compare":
-        print_json(state.compare(instance.read_json(args.before), instance.read_json(args.after)))
+        print_json(state.compare(instance.read_json(args.before, limit=4 * 1024 * 1024),
+                                 instance.read_json(args.after, limit=4 * 1024 * 1024)))
         return 0
     if command == "instance-compare":
         print_json(instance.compare_instances(instance.load_instance(args.before),
