@@ -60,7 +60,7 @@ Start from an explicit state policy. Example (illustrative, not a plugin compati
   "entries": [
     {
       "pluginId": "example",
-      "directory": "plugins/Example",
+      "directory": "Example",
       "path": "config.yml",
       "kind": "configuration"
     }
@@ -68,7 +68,7 @@ Start from an explicit state policy. Example (illustrative, not a plugin compati
 }
 ```
 
-Review actual policy and tool help before selecting files; ensure the directory/path matches the descriptor and is confined to the instance. Stop the disposable server and confirm it is offline. Never include credentials, keys, personal information, external database files, or live database journals. An inventory records metadata only; it is not a backup.
+Review actual policy and tool help before selecting files; the directory is a single folder name beneath the instance's plugins directory; the path is relative to that folder. Ensure the plugin ID matches the descriptor and the file is confined to the instance. Stop the disposable server and confirm it is offline. Never include credentials, keys, personal information, external database files, or live database journals. An inventory records metadata only; it is not a backup.
 
 ```sh
 python -m twp_companion state-inventory --manifest instance.json --policy policy.json --instance-root INSTANCE --output state.json --confirm-reviewed-offline
