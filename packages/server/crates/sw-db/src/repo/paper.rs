@@ -86,7 +86,7 @@ fn lineage(c: &Conn<'_>, world: &str, head: &Option<String>, candidate: &Validat
 }
 
 fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Repository {
@@ -197,7 +197,7 @@ impl Repository {
                     hasher.update(&bytes);
                     length += bytes.len() as i64;
                 }
-                if length != file.size || format!("{:x}", hasher.finalize()) != file.sha256 {
+                if length != file.size || hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() != file.sha256 {
                     return Err(reject(PaperReject::Corrupt));
                 }
             }

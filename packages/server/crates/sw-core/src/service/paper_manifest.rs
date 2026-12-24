@@ -22,7 +22,7 @@ pub fn identifier(value: &str) -> bool {
         value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 pub fn sha(value: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(value))
+    Sha256::digest(value).iter().map(|b| format!("{b:02x}")).collect()
 }
 fn pinned(value: &str) -> bool {
     !value.is_empty() && value.len() <= 80 && value.as_bytes()[0].is_ascii_alphanumeric() &&
