@@ -227,3 +227,44 @@ async fn unclean_release_warning_survives_backend_restart_and_requires_acknowled
     assert_eq!(runtime["hostUuid"], "guest-uuid");
     assert_eq!(runtime["runtimeEpoch"], new["runtimeEpoch"]);
 }
+
+#[tokio::test]
+async fn revision_comparison_is_membership_scoped_and_read_only() {
+    let root = Sandbox::new();
+    let server = Server::start(&root).await;
+    let owner = server.login("owner-uuid", "Owner").await;
+    let guest = server.login("guest-uuid", "Guest").await;
+    let third = server.login("third-uuid", "Third").await;
+    let (world, assignment) = server.create(&owner).await;
+    server.join(&world, &owner, &guest).await;
+    let initial = assert_ok(server.world_post(&world, "uploads/finalize-snapshot", &owner,
+        json!({"runtimeEpoch":assignment["runtimeEpoch"],"hostToken":assignment["hostToken"],
+            "files":[],"packs":[]})).await);
+    let sid = initial["snapshotId"].as_str().unwrap();
+    let path = format!("/worlds/{world}/snapshots/compare/{sid}/{sid}");
+
+    let anonymous = server.client.get(format!("{}{path}", server.base)).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(server.get(&path, &third).await.0, 403);
+    let response = server.client.get(format!("{}{path}", server.base))
+        .bearer_auth(&guest).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers().get("cache-control").unwrap().to_str().unwrap(), "private, no-store");
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["worldId"], world);
+    assert_eq!(body["beforeSnapshotId"], sid);
+    assert_eq!(body["afterSnapshotId"], sid);
+    assert_eq!(body["totals"]["modified"]["files"], 0);
+    assert!(body.get("files").is_none());
+    assert!(body.get("packs").is_none());
+    assert_eq!(server.get(&format!("/worlds/{world}/snapshots/compare/{sid}/missing"), &owner).await.0, 404);
+    assert_eq!(server.post(&path, &owner, json!({})).await.0, 404);
+
+    let (other, _) = server.create(&third).await;
+    assert_eq!(server.get(&format!("/worlds/{other}/snapshots/compare/{sid}/{sid}"), &third).await.0, 404);
+    // Removing access must make a previously usable comparison unavailable.
+    let revoked = server.client.delete(format!("{}/worlds/{world}/members/guest-uuid", server.base))
+        .bearer_auth(&owner).header("x-sharedworld-version", "0.5.5").send().await.unwrap();
+    assert!(revoked.status().is_success());
+    assert_eq!(server.get(&path, &guest).await.0, 403);
+}

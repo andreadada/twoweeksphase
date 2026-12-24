@@ -4,6 +4,7 @@
 pub mod account;
 pub mod members;
 pub mod runtime_access;
+pub mod revision_compare;
 pub mod session;
 pub mod signer;
 pub mod snapshots;

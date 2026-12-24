@@ -14,11 +14,13 @@
 //!   emits them (`YYYY-MM-DDTHH:MM:SS.mmmZ`); they are compared lexically in SQL.
 
 pub mod realtime;
+pub mod revision;
 pub mod sync;
 pub mod timing;
 pub mod types;
 
 pub use realtime::*;
+pub use revision::*;
 pub use sync::*;
 pub use timing::*;
 pub use types::*;

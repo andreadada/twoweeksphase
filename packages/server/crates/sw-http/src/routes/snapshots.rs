@@ -13,7 +13,7 @@ use futures::TryStreamExt;
 use sw_contracts::*;
 use sw_core::service::signer::{BLOB_STAMP_HEADER, HOST_TOKEN_HEADER, RUNTIME_EPOCH_HEADER};
 use sw_core::service::sync_plan::{RelayDownloadInput, RelayUploadInput};
-use sw_core::service::{snapshots, sync_plan};
+use sw_core::service::{revision_compare, snapshots, sync_plan};
 use sw_core::{time, HttpError};
 
 use super::{decode_storage_key, param};
@@ -26,6 +26,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/worlds/{worldId}/snapshots/latest-manifest", get(latest_manifest))
         .route("/worlds/{worldId}/snapshots", get(list_snapshots))
+        .route("/worlds/{worldId}/snapshots/compare/{beforeId}/{afterId}", get(compare_snapshots))
         .route("/worlds/{worldId}/snapshots/delete", post(delete_snapshots))
         .route("/worlds/{worldId}/snapshots/{snapshotId}/restore", post(restore_snapshot))
         .route("/worlds/{worldId}/snapshots/{snapshotId}", delete(delete_snapshot))
@@ -47,6 +48,16 @@ async fn latest_manifest(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) 
 async fn list_snapshots(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
     Ok(ok_json(&snapshots::list_snapshots(&s.svc(), &ctx, &w).await?))
+}
+
+async fn compare_snapshots(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
+    let w = param(&p, "worldId")?;
+    let before = param(&p, "beforeId")?;
+    let after = param(&p, "afterId")?;
+    let comparison = revision_compare::compare_snapshots(&s.svc(), &ctx, &w, &before, &after).await?;
+    let mut response = ok_json(&comparison);
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    Ok(response)
 }
 
 async fn restore_snapshot(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {

@@ -28,6 +28,7 @@ jobs:
         run: |
           cargo check --locked -p swcore -p swctl --no-default-features
           cargo test --locked -p sw-core --lib storage::fs
+          cargo test --locked -p sw-core --lib service::revision_compare
           cargo test --locked -p sw-http --test local_storage_boundary
           cargo test --locked -p sw-http --test host_fencing_http
       - name: Validate explicitly opted-in legacy test harness
