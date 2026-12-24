@@ -455,6 +455,9 @@ class Store:
         if descriptor.world_id != self.world_id or policy.plugins.world_id != self.world_id:
             raise RevisionFailure("Cross-world capture rejected.")
         root = Path(root)
+        from .runtime import capture_allowed
+        if not capture_allowed(root):
+            raise RevisionFailure("Working instance has an unresolved runtime recovery marker.")
         if not stat.S_ISDIR(root.lstat().st_mode):
             raise RevisionFailure("Instance root must be a real directory.")
         if self.root.resolve().is_relative_to(root.resolve()) or root.resolve().is_relative_to(self.root.resolve()):

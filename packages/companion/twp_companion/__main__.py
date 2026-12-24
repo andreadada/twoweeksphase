@@ -2,10 +2,11 @@
 import argparse
 import getpass
 import json
+import os
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime
 
 
 def print_json(data):
@@ -133,6 +134,20 @@ def build_parser():
     restore.add_argument("--cache", required=True)
     restore.add_argument("--approvals", required=True)
     restore.add_argument("--destination", required=True)
+    smoke = _revision_parser(sub, "runtime-smoke", "Run a reviewed Paper instance in a network-disabled local container")
+    _manifest_id(smoke)
+    _policy_digest(smoke)
+    smoke.add_argument("--stage", required=True)
+    smoke.add_argument("--approvals", required=True)
+    smoke.add_argument("--image", required=True, help="Reviewed locally installed image pinned by registry digest")
+    smoke.add_argument("--uid", type=int, default=os.getuid() if hasattr(os, "getuid") else 1000)
+    smoke.add_argument("--gid", type=int, default=os.getgid() if hasattr(os, "getgid") else 1000)
+    smoke.add_argument("--memory-mib", type=int, default=2048)
+    smoke.add_argument("--cpus", type=int, default=2)
+    smoke.add_argument("--startup-seconds", type=int, default=180)
+    smoke.add_argument("--shutdown-seconds", type=int, default=60)
+    smoke.add_argument("--accept-minecraft-eula", action="store_true")
+    smoke.add_argument("--confirm-reviewed-image", action="store_true")
     check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
     check.add_argument("--input", required=True)
     check.add_argument("--require-handoff", action="store_true")
@@ -187,6 +202,13 @@ def execute_revision(args):
     elif command == "revision-stage":
         print_json(store.stage(args.manifest_id, cache.Cache(args.cache),
                                instance.load_approvals(args.approvals), args.approved_policy, args.destination))
+    elif command == "runtime-smoke":
+        options = runtime.Options(args.image, args.uid, args.gid, args.memory_mib,
+                                  args.cpus, args.startup_seconds, args.shutdown_seconds)
+        print_json(runtime.run_smoke(store, args.manifest_id, args.stage,
+                                     instance.load_approvals(args.approvals), args.approved_policy,
+                                     options, accepted_eula=args.accept_minecraft_eula,
+                                     reviewed_image=args.confirm_reviewed_image))
     else:
         raise model.InvalidData("Unsupported revision command.")
     return 0
@@ -194,7 +216,7 @@ def execute_revision(args):
 
 def execute(args):
     command = args.command
-    if command.startswith("revision-"):
+    if command.startswith("revision-") or command == "runtime-smoke":
         return execute_revision(args)
     if command == "serve-demo":
         bridge.serve(demo.DemoClient(), args.port, demo=True)
@@ -285,7 +307,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return execute(args)
-    except (api.ApiFailure, cache.CacheFailure, model.InvalidData, revisions.RevisionFailure) as error:
+    except (api.ApiFailure, cache.CacheFailure, model.InvalidData, revisions.RevisionFailure, runtime.RuntimeFailure) as error:
         print("Companion: " + str(error), file=sys.stderr)
         return 2
     except (OSError, UnicodeError, RecursionError):
