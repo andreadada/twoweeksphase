@@ -25,3 +25,7 @@ Use the exact build candidate and [acceptance plan](COMPANION-ROADMAP.md). Repor
 Welcome to TwoWeeksPhase! We're testing a free, independent Minecraft world-sharing project that lets friends take turns hosting. Current builds are experimental. We're exploring a desktop Companion, revision history, Paper plugins and Java/Bedrock cross-play, including Android and iOS. These are goals, not released features. Please share reproducible bugs and suggestions without posting private data. No paid service or public launch is required for our friends-only pilot.
 
 Not an official Minecraft service; not approved by or associated with Mojang or Microsoft. See the [README](../README.md) for distribution and license boundaries.
+
+## Current preview feedback
+
+Use the [local synthetic demo](COMPANION-PREVIEW.md) to discuss the dashboard without sharing any live session or world data. For mobile testing use the [required acceptance matrix](MOBILE-ACCEPTANCE.md). Distinguish UI feedback, synthetic tests and actual gameplay. Do not circulate a public invite or announce platform compatibility before the real test gate.
