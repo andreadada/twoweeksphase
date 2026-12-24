@@ -5,7 +5,7 @@ import json
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange
 
 
 def print_json(data):
@@ -33,6 +33,22 @@ def _cache_parser(sub, name, description):
     parser.add_argument("--cache", required=True, help="Dedicated private artifact cache directory")
     parser.add_argument("--cache-limit", type=int, default=cache.DEFAULT_LIMIT, help="Maximum cache bytes")
     return parser
+
+
+def _revision_parser(sub, name, description):
+    parser = sub.add_parser(name, help=description)
+    parser.add_argument("--store", required=True, help="Private per-world local revision store")
+    parser.add_argument("--world", required=True)
+    parser.add_argument("--store-limit", type=int, default=revisions.DEFAULT_STORE_LIMIT)
+    return parser
+
+
+def _manifest_id(parser):
+    parser.add_argument("--manifest-id", required=True)
+
+
+def _policy_digest(parser):
+    parser.add_argument("--approved-policy", required=True, help="Locally reviewed policy digest")
 
 
 def build_parser():
@@ -85,6 +101,38 @@ def build_parser():
     state_diff = sub.add_parser("state-compare", help="Compare two local inventories made with the same policy")
     state_diff.add_argument("--before", required=True)
     state_diff.add_argument("--after", required=True)
+    capture = _revision_parser(sub, "revision-capture", "Capture a stopped Paper instance into immutable chunks")
+    capture.add_argument("--manifest", required=True)
+    capture.add_argument("--policy", required=True)
+    capture.add_argument("--instance-root", required=True)
+    capture.add_argument("--parent")
+    capture.add_argument("--confirm-reviewed-offline", action="store_true")
+    head = _revision_parser(sub, "revision-head", "Read the local published revision")
+    publish = _revision_parser(sub, "revision-publish", "Compare-and-swap local HEAD")
+    _manifest_id(publish)
+    publish.add_argument("--expected-head", required=True, help="Expected digest or literal none")
+    verify = _revision_parser(sub, "revision-verify", "Verify a complete portable revision")
+    _manifest_id(verify)
+    offer = _revision_parser(sub, "revision-offer", "Write canonical manifest for the receiving host")
+    _manifest_id(offer)
+    offer.add_argument("--output", required=True)
+    need = _revision_parser(sub, "revision-request", "Request only missing verified objects")
+    need.add_argument("--offer", required=True)
+    _policy_digest(need)
+    need.add_argument("--output", required=True)
+    export = _revision_parser(sub, "revision-export", "Export an offline incremental exchange directory")
+    _manifest_id(export)
+    export.add_argument("--request", help="Receiver missing-object request; absent sends all objects")
+    export.add_argument("--destination", required=True)
+    imp = _revision_parser(sub, "revision-import", "Verify and import an offline exchange directory")
+    imp.add_argument("--bundle", required=True)
+    _policy_digest(imp)
+    restore = _revision_parser(sub, "revision-stage", "Materialize a complete revision into a new working directory")
+    _manifest_id(restore)
+    _policy_digest(restore)
+    restore.add_argument("--cache", required=True)
+    restore.add_argument("--approvals", required=True)
+    restore.add_argument("--destination", required=True)
     check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
     check.add_argument("--input", required=True)
     check.add_argument("--require-handoff", action="store_true")
@@ -106,8 +154,48 @@ def _client(origin):
     return api.Client(origin, token)
 
 
+def execute_revision(args):
+    store = revisions.Store(args.store, args.world, args.store_limit)
+    command = args.command
+    if command == "revision-capture":
+        descriptor = instance.load_instance(args.manifest)
+        policy = revisions.Policy.parse(instance.read_json(args.policy), descriptor)
+        print_json(store.capture(args.instance_root, descriptor, policy, args.parent,
+                                 reviewed_offline=args.confirm_reviewed_offline))
+    elif command == "revision-head":
+        print_json({"worldId": store.world_id, "manifestId": store.head(), "scope": "local"})
+    elif command == "revision-publish":
+        expected = None if args.expected_head == "none" else instance.digest(args.expected_head)
+        print_json({"manifestId": store.publish(args.manifest_id, expected), "scope": "local"})
+    elif command == "revision-verify":
+        value = store.get(args.manifest_id)
+        store.verify(value)
+        print_json({"manifestId": value.manifest_id, "verifiedFiles": len(value.files),
+                    "policyDigest": value.policy.digest, "scope": "local"})
+    elif command == "revision-offer":
+        print_json(exchange.offer(store, args.manifest_id, args.output))
+    elif command == "revision-request":
+        revision = exchange.manifest_from_file(args.offer, store.world_id)
+        value = exchange.request(store, revision, args.approved_policy)
+        report.write_new(args.output, json.dumps(value, indent=2) + "\n")
+        print_json({"manifestId": revision.manifest_id, "missingObjects": len(value["missingObjects"])})
+    elif command == "revision-export":
+        missing = instance.read_json(args.request, limit=revisions.MAX_MANIFEST) if args.request else None
+        print_json(exchange.export_bundle(store, args.manifest_id, args.destination, missing))
+    elif command == "revision-import":
+        print_json(exchange.import_bundle(store, args.bundle, args.approved_policy))
+    elif command == "revision-stage":
+        print_json(store.stage(args.manifest_id, cache.Cache(args.cache),
+                               instance.load_approvals(args.approvals), args.approved_policy, args.destination))
+    else:
+        raise model.InvalidData("Unsupported revision command.")
+    return 0
+
+
 def execute(args):
     command = args.command
+    if command.startswith("revision-"):
+        return execute_revision(args)
     if command == "serve-demo":
         bridge.serve(demo.DemoClient(), args.port, demo=True)
         return 0
@@ -197,7 +285,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return execute(args)
-    except (api.ApiFailure, cache.CacheFailure, model.InvalidData) as error:
+    except (api.ApiFailure, cache.CacheFailure, model.InvalidData, revisions.RevisionFailure) as error:
         print("Companion: " + str(error), file=sys.stderr)
         return 2
     except (OSError, UnicodeError, RecursionError):

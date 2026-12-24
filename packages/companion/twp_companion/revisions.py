@@ -125,8 +125,8 @@ class Policy:
             raise model.InvalidData("Unsupported portable policy version.")
         roots = model.array(data["worldRoots"])
         configs = model.array(data["configPaths"])
-        if (not roots or any(not isinstance(p, str) or p not in WORLD_ROOTS for p in roots)
-                or len(set(roots)) != len(roots)
+        if (any(not isinstance(p, str) or p not in WORLD_ROOTS for p in roots)
+                or set(roots) != WORLD_ROOTS or len(set(roots)) != len(roots)
                 or any(not isinstance(p, str) or p not in CONFIG_PATHS for p in configs)
                 or len(set(configs)) != len(configs)):
             raise model.InvalidData("Unsupported or duplicate world/config path.")
@@ -147,7 +147,7 @@ class Policy:
         return {"/".join(("plugins", e.directory, *e.relative)): e
                 for e in self.plugins.entries}
 
-    def kind_for(self, path):
+    def kind_for(self, path, plugin_paths=None):
         parts = safe_path(path)
         if parts[0] in self.world_roots and len(parts) >= 2:
             if parts[-1].lower() in EXCLUDED_WORLD_NAMES:
@@ -155,7 +155,7 @@ class Policy:
             return "world"
         if path in self.config_paths:
             return "configuration"
-        entry = self.plugin_paths().get(path)
+        entry = (self.plugin_paths() if plugin_paths is None else plugin_paths).get(path)
         if entry is not None:
             return entry.kind
         raise model.InvalidData("State file not covered by the reviewed policy.")
@@ -214,8 +214,14 @@ class Revision:
             raise model.InvalidData("Unsupported portable file count.")
         files = tuple(sorted((File.parse(row) for row in rows), key=lambda f: f.path))
         _check_path_tree(f.path for f in files)
+        plugin_paths = policy.plugin_paths()
+        for entry in plugin_paths.values():
+            if entry.directory.lower().endswith(".jar"):
+                raise model.InvalidData("Plugin data directory collides with an executable path.")
         for file in files:
-            policy.kind_for(file.path)
+            policy.kind_for(file.path, plugin_paths)
+            if policy.kind_for(file.path, plugin_paths) != "sqlite" and file.path.lower().endswith((".db", ".sqlite", ".sqlite3", "-wal", "-shm", "-journal")):
+                raise model.InvalidData("Database state must be explicitly classified.")
             if not file.chunks and file.sha256 != sha(b""):
                 raise model.InvalidData("Incorrect empty file digest.")
         if "world" in policy.world_roots and not any(
@@ -449,6 +455,8 @@ class Store:
         if descriptor.world_id != self.world_id or policy.plugins.world_id != self.world_id:
             raise RevisionFailure("Cross-world capture rejected.")
         root = Path(root)
+        if not stat.S_ISDIR(root.lstat().st_mode):
+            raise RevisionFailure("Instance root must be a real directory.")
         if self.root.resolve().is_relative_to(root.resolve()) or root.resolve().is_relative_to(self.root.resolve()):
             raise RevisionFailure("Store and working instance must be separate.")
         with self.lock():
@@ -470,6 +478,8 @@ class Store:
             for relative, (path, kind) in sorted(selected.items()):
                 if kind == "sqlite":
                     state._sqlite_sidecars(path)
+                elif path.name.lower().endswith((".db", ".sqlite", ".sqlite3", "-wal", "-shm", "-journal")):
+                    raise RevisionFailure("Database files require an explicit closed-state policy.")
                 digest, chunks, count = hashlib.sha256(), [], 0
                 with cache._regular_reader(path) as (stream, info):
                     if info.st_size > min(MAX_FILE, MAX_REVISION - total):
