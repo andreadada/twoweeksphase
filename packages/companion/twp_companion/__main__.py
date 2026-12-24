@@ -186,6 +186,11 @@ def build_parser():
     play.add_argument("--accept-minecraft-eula", action="store_true")
     play.add_argument("--confirm-reviewed-image", action="store_true")
     play.add_argument("--confirm-reviewed-private-lan", action="store_true")
+    evidence = sub.add_parser("mobile-template", help="Create a not-run acceptance matrix for actual pinned client versions")
+    evidence.add_argument("--commit", required=True)
+    evidence.add_argument("--runtime", required=True)
+    evidence.add_argument("--versions", required=True)
+    evidence.add_argument("--output", required=True)
     check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
     check.add_argument("--input", required=True)
     check.add_argument("--require-handoff", action="store_true")
@@ -326,6 +331,11 @@ def execute(args):
             comparison = client.compare(args.world, *pair) if pair else None
             report.write_new(args.output, report.render(world, revisions, comparison))
             print("Created private offline dashboard. Open the new HTML file locally.")
+        return 0
+    if command == "mobile-template":
+        value = mobile.template(args.commit, instance.read_json(args.runtime), instance.read_json(args.versions))
+        report.write_new(args.output, json.dumps(value, indent=2) + "\n")
+        print_json({"recordedPairs": 0, "requiredPairs": len(value["records"]), "verified": False})
         return 0
     if command == "mobile-check":
         value = mobile.evaluate(instance.read_json(args.input))

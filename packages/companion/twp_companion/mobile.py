@@ -118,3 +118,21 @@ def evaluate(value):
         "independentlyVerified": False,
         "consoleSupportClaim": False,
     }
+
+
+def template(commit, runtime, versions):
+    """Create an honest empty evidence matrix; never mark checks as passed."""
+    version_rows=instance.exact(versions,set(PLATFORMS))
+    records=[]
+    for topology in TOPOLOGIES:
+        for platform in PLATFORMS:
+            pair=instance.exact(version_rows[platform],{"osVersion","gameVersion"})
+            records.append({"platform":platform,"topology":topology,
+                "osVersion":instance.pinned(pair["osVersion"]),
+                "gameVersion":instance.pinned(pair["gameVersion"]),
+                "sessionId":None,"recordedAt":None,
+                "checks":{name:"not-run" for name in CASES},
+                "handoff":{name:"not-run" for name in HANDOFF_CASES}})
+    value={"schemaVersion":1,"sourceCommit":commit,"runtime":runtime,"records":records}
+    evaluate(value)
+    return value

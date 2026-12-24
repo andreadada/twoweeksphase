@@ -270,6 +270,8 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
     worker=threading.Thread(target=renew,daemon=True)
     worker.start()
     success=False
+    result=None
+    released=False
     try:
         if client.head(store.world_id)!=mid:
             raise api.ApiFailure("Remote head changed before launch.")
@@ -288,10 +290,14 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
         result=client.push(store,captured["manifestId"],approved_policy=approved_policy,
                            confirmed=True,authority=authority)
         success=True
-        return dict(result, gameplayVerified=False, handoffPublished=True)
     finally:
         finished.set()
         worker.join(timeout=8)
-        if success and not lost.is_set():
+        if success and not lost.is_set() and not worker.is_alive():
             # Only release after a confirmed clean stop and publication.
-            client._request("POST",path+"/release",value=authority)
+            try:
+                client._request("POST",path+"/release",value=authority)
+                released=True
+            except api.ApiFailure:
+                pass
+    return dict(result, gameplayVerified=False, handoffPublished=True, leaseReleaseConfirmed=released)
