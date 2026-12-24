@@ -1,0 +1,98 @@
+//! Wire types for the small opt-in Paper transfer pilot. Not a game protocol.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const PAPER_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+pub const PAPER_MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
+pub const PAPER_MAX_LOGICAL_BYTES: i64 = 128 * 1024 * 1024;
+pub const PAPER_MAX_FILES: usize = 5_000;
+pub const PAPER_MAX_OBJECT_REFS: usize = 8_192;
+pub const PAPER_MAX_WORKSPACES: i64 = 8;
+pub const PAPER_MAX_REVISIONS: i64 = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperFile {
+    pub path: String,
+    pub size: i64,
+    pub sha256: String,
+    pub chunks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperManifest {
+    pub schema_version: u32,
+    pub descriptor: Value,
+    pub policy: Value,
+    pub parent_manifest: Option<String>,
+    pub files: Vec<PaperFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperObject {
+    pub sha256: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperCandidateRequest {
+    pub runtime_epoch: i64,
+    pub host_token: String,
+    pub manifest_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperWorkspace {
+    pub world_id: String,
+    pub name: String,
+    pub head_manifest: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperRevisionSummary {
+    pub manifest_id: String,
+    pub parent_manifest: Option<String>,
+    pub revision_id: String,
+    pub created_at: String,
+    pub file_count: i64,
+    pub logical_bytes: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidatedPaperManifest {
+    pub manifest_id: String,
+    pub parent_manifest: Option<String>,
+    pub revision_id: String,
+    pub parent_revision_id: Option<String>,
+    pub manifest_json: String,
+    pub files: Vec<PaperFile>,
+    pub objects: Vec<PaperObject>,
+    pub logical_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperPlan {
+    pub manifest_id: String,
+    pub head_manifest: Option<String>,
+    pub missing: Vec<PaperObject>,
+    pub already_present_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperCreateRequest {
+    pub name: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperAuthority {
+    pub runtime_epoch: i64,
+    pub host_token: String,
+}
