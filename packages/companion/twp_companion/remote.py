@@ -86,7 +86,7 @@ class PaperClient(api.Client):
             raise api.ApiFailure("Transfer authority invalid.")
         return {"runtimeEpoch": epoch, "hostToken": token}
 
-    def push(self, store, manifest_id, *, approved_policy, confirmed=False):
+    def push(self, store, manifest_id, *, approved_policy, confirmed=False, authority=None):
         if confirmed is not True:
             raise model.InvalidData("Explicit review and transfer consent required.")
         rev = store.get(manifest_id)
@@ -102,7 +102,9 @@ class PaperClient(api.Client):
             return {"manifestId": manifest_id, "uploadedBytes": 0, "alreadyPublished": True}
         if head != rev.parent:
             raise api.ApiFailure("Remote head differs from candidate parent.")
-        authority = self.acquire(world)
+        own_authority = authority is None
+        if own_authority:
+            authority = self.acquire(world)
         path = self.path(world)
         body = dict(authority, manifestJson=raw.decode("ascii"))
         uploaded = 0
@@ -131,11 +133,12 @@ class PaperClient(api.Client):
             if result.get("manifestId") != manifest_id:
                 raise api.ApiFailure("Publication acknowledgement mismatch; check head.")
         finally:
-            try:
-                self._request("POST", path + "/release", value=authority)
-                release_ok = True
-            except api.ApiFailure:
-                pass
+            if own_authority:
+                try:
+                    self._request("POST", path + "/release", value=authority)
+                    release_ok = True
+                except api.ApiFailure:
+                    pass
         return {"manifestId": manifest_id, "uploadedBytes": uploaded,
                 "alreadyPublished": False, "leaseReleaseConfirmed": release_ok}
 

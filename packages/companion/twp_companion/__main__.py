@@ -6,7 +6,7 @@ import os
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote, artifact_fetch
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote, artifact_fetch, lan
 
 
 def print_json(data):
@@ -167,6 +167,25 @@ def build_parser():
     pull.add_argument("--api", required=True)
     pull.add_argument("--manifest-id")
     _policy_digest(pull)
+    play = _revision_parser(sub, "paper-lan-handoff", "Play a bounded private LAN session, then review and publish its stopped state")
+    play.add_argument("--api", required=True)
+    _manifest_id(play)
+    _policy_digest(play)
+    play.add_argument("--stage", required=True)
+    play.add_argument("--approvals", required=True)
+    play.add_argument("--image", required=True)
+    play.add_argument("--uid", type=int, default=os.getuid() if hasattr(os,"getuid") else 1000)
+    play.add_argument("--gid", type=int, default=os.getgid() if hasattr(os,"getgid") else 1000)
+    play.add_argument("--address", required=True)
+    play.add_argument("--java-port", type=int, default=25565)
+    play.add_argument("--bedrock-port", type=int, default=19132)
+    play.add_argument("--play-seconds", type=int, default=600)
+    play.add_argument("--whitelist", required=True)
+    play.add_argument("--geyser-config")
+    play.add_argument("--next-revision-id", required=True)
+    play.add_argument("--accept-minecraft-eula", action="store_true")
+    play.add_argument("--confirm-reviewed-image", action="store_true")
+    play.add_argument("--confirm-reviewed-private-lan", action="store_true")
     check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
     check.add_argument("--input", required=True)
     check.add_argument("--require-handoff", action="store_true")
@@ -253,6 +272,21 @@ def execute(args):
         return 0
     if command.startswith("revision-") or command == "runtime-smoke":
         return execute_revision(args)
+    if command == "paper-lan-handoff":
+        client = _client(args.api, remote.PaperClient)
+        client._timeout = 5
+        store = revisions.Store(args.store,args.world,args.store_limit)
+        result = lan.handoff(client,store,args.manifest_id,args.stage,instance.load_approvals(args.approvals),
+            args.approved_policy,runtime.Options(args.image,args.uid,args.gid),
+            lan.LanOptions(args.address,args.java_port,args.bedrock_port,args.play_seconds),
+            instance.read_json(args.whitelist),instance.read_json(args.geyser_config) if args.geyser_config else None,
+            revision_id=args.next_revision_id,
+            review_after_stop=lambda: input("Stopped. Review all selected state locally. Type PUBLISH to confirm: ") == "PUBLISH",
+            accepted_eula=args.accept_minecraft_eula,reviewed_image=args.confirm_reviewed_image,
+            reviewed_lan=args.confirm_reviewed_private_lan,
+            on_ready=lambda: print("Paper readiness observed. Private LAN session active for the selected duration.",flush=True))
+        print_json(result)
+        return 0
     if command == "desktop":
         from . import desktop
         return desktop.main()
