@@ -90,26 +90,26 @@ fn index(manifest: &SnapshotManifest) -> HttpResult<HashMap<&str, Member<'_>>> {
 // Only return a fixed vocabulary. No plugin names, paths, hashes or world
 // coordinates appear in the response. Category assignment is a heuristic.
 fn category(path: &str) -> &'static str {
-    let parts: Vec<_> = path.split('/').collect();
-    let directories = &parts[..parts.len().saturating_sub(1)];
-    if directories.contains(&"plugins") {
+    let directories = path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+    let contains = |name| directories.split('/').any(|part| part == name);
+    if contains("plugins") {
         return "plugins";
     }
-    if directories.contains(&"region") || directories.contains(&"entities")
-        || directories.contains(&"poi") {
+    if contains("region") || contains("entities")
+        || contains("poi") {
         return "regions";
     }
-    if directories.contains(&"playerdata") || directories.contains(&"advancements")
-        || directories.contains(&"stats") {
+    if contains("playerdata") || contains("advancements")
+        || contains("stats") {
         return "players";
     }
-    if directories.contains(&"datapacks") {
+    if contains("datapacks") {
         return "datapacks";
     }
-    if directories.contains(&"config") || directories.contains(&"serverconfig") {
+    if contains("config") || contains("serverconfig") {
         return "configuration";
     }
-    if directories.contains(&"data") {
+    if contains("data") {
         return "worldData";
     }
     "other"
@@ -204,11 +204,15 @@ pub async fn compare_snapshots(
     let permit = COMPARISONS.try_acquire().map_err(|_| {
         HttpError::new(429, "comparison_busy", "Too many snapshot comparisons; retry later.")
     })?;
-    let before = svc.repository.get_snapshot(world_id, before_id).await?.ok_or_else(not_found)?;
+    let before = svc.repository.get_snapshot(world_id, before_id).await
+        .map_err(|_| HttpError::new(502, "snapshot_manifest_unavailable", "Snapshot metadata is unavailable."))?
+        .ok_or_else(not_found)?;
     let after = if before_id == after_id {
         Arc::clone(&before)
     } else {
-        svc.repository.get_snapshot(world_id, after_id).await?.ok_or_else(not_found)?
+        svc.repository.get_snapshot(world_id, after_id).await
+            .map_err(|_| HttpError::new(502, "snapshot_manifest_unavailable", "Snapshot metadata is unavailable."))?
+            .ok_or_else(not_found)?
     };
     // CPU-bound comparison must not stall coordinator or HTTP async workers.
     // Move the permit into the closure: a disconnected client cannot cause

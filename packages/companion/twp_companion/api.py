@@ -1,5 +1,6 @@
 """GET-only client. Tokens stay in memory and never enter reports or URLs."""
 import ipaddress
+from http.client import HTTPException
 import json
 import re
 import ssl
@@ -98,12 +99,12 @@ class Client:
                 429: "Comparison busy; retry manually later.",
             }.get(status, "API request failed.")
             raise ApiFailure(message, status) from None
-        except (URLError, TimeoutError, OSError):
+        except (URLError, TimeoutError, OSError, HTTPException):
             raise ApiFailure("Could not connect securely to the configured API.") from None
         if len(raw) > MAX_BODY:
             raise ApiFailure("API response exceeds the local size limit.")
         try:
-            return json.loads(raw)
+            return json.loads(raw, object_pairs_hook=model.unique_json_fields)
         except (ValueError, RecursionError):
             raise ApiFailure("API returned invalid JSON.") from None
 

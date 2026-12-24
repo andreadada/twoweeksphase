@@ -66,22 +66,13 @@ def source_url(value):
     return value
 
 
-def _unique_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise model.InvalidData("Duplicate JSON field.")
-        result[key] = value
-    return result
-
-
 def read_json(path, limit=MAX_DESCRIPTOR):
     try:
         with Path(path).open("rb") as stream:
             raw = stream.read(limit + 1)
         if len(raw) > limit:
             raise model.InvalidData("Local JSON document is too large.")
-        return json.loads(raw, object_pairs_hook=_unique_pairs)
+        return json.loads(raw, object_pairs_hook=model.unique_json_fields)
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
         raise model.InvalidData("Local JSON document cannot be read.") from None
 
@@ -117,7 +108,7 @@ class Plugin:
     @classmethod
     def parse(cls, raw):
         data = exact(raw, {"id", "version", "artifact", "dependsOn"})
-        dependencies = tuple(plugin_id(x) for x in model.array(data["dependsOn"]))
+        dependencies = tuple(sorted(plugin_id(x) for x in model.array(data["dependsOn"])))
         if len(dependencies) > MAX_PLUGINS or len(set(dependencies)) != len(dependencies):
             raise model.InvalidData("Invalid or duplicate plugin dependency.")
         return cls(plugin_id(data["id"]), pinned(data["version"]),

@@ -29,7 +29,7 @@ def identifier(value):
 
 def text(value, maximum=160):
     if (not isinstance(value, str) or not value or len(value) > maximum
-            or any(ord(c) < 32 or ord(c) == 127 for c in value)):
+            or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in value)):
         raise InvalidData("Invalid display text.")
     return value
 
@@ -180,3 +180,11 @@ def comparison(value, world_id, before, after):
                 raise InvalidData("Comparison category totals do not match.")
     return {"formatVersion": 1, "worldId": world_id, "beforeSnapshotId": before,
             "afterSnapshotId": after, "totals": totals, "categories": categories}
+
+def unique_json_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise InvalidData("Duplicate JSON field.")
+        result[key] = value
+    return result

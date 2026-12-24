@@ -5,7 +5,7 @@ import json
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, mobile, model, report
+from . import api, bridge, cache, demo, instance, mobile, model, report, state
 
 
 def print_json(data):
@@ -67,6 +67,15 @@ def build_parser():
     diff = sub.add_parser("instance-compare", help="Compare two local instance descriptors")
     diff.add_argument("--before", required=True)
     diff.add_argument("--after", required=True)
+    inventory = sub.add_parser("state-inventory", help="Inventory explicitly reviewed offline plugin data")
+    inventory.add_argument("--manifest", required=True)
+    inventory.add_argument("--policy", required=True, help="Local exact-path allowlist, not a downloaded policy")
+    inventory.add_argument("--instance-root", required=True)
+    inventory.add_argument("--output", required=True)
+    inventory.add_argument("--confirm-reviewed-offline", action="store_true")
+    state_diff = sub.add_parser("state-compare", help="Compare two local inventories made with the same policy")
+    state_diff.add_argument("--before", required=True)
+    state_diff.add_argument("--after", required=True)
     check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
     check.add_argument("--input", required=True)
     check.add_argument("--require-handoff", action="store_true")
@@ -129,6 +138,17 @@ def execute(args):
         print_json(value)
         ready = value["recordedHandoffChecksPass" if args.require_handoff else "recordedCrossplayChecksPass"]
         return 0 if ready else 3
+    if command == "state-inventory":
+        descriptor = instance.load_instance(args.manifest)
+        policy = state.Policy.parse(instance.read_json(args.policy), descriptor)
+        value = state.inventory(args.instance_root, descriptor, policy,
+                                reviewed_offline=args.confirm_reviewed_offline)
+        report.write_new(args.output, json.dumps(value, indent=2, ensure_ascii=True) + "\n")
+        print_json({"entries": len(value["entries"]), "consistentBackupVerified": False})
+        return 0
+    if command == "state-compare":
+        print_json(state.compare(instance.read_json(args.before), instance.read_json(args.after)))
+        return 0
     if command == "instance-compare":
         print_json(instance.compare_instances(instance.load_instance(args.before),
                                               instance.load_instance(args.after)))
