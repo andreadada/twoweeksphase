@@ -19,6 +19,7 @@ pub fn routes()->Router<Arc<AppState>>{
         .route("/paper/worlds/{worldId}/revisions/{manifestId}/objects/{digest}",get(object))
         .route("/paper/worlds/{worldId}/lease",post(enter))
         .route("/paper/worlds/{worldId}/progress",post(progress))
+        .route("/paper/worlds/{worldId}/renew",post(renew))
         .route("/paper/worlds/{worldId}/cancel",post(cancel))
         .route("/paper/worlds/{worldId}/release",post(release))
         .route("/paper/worlds/{worldId}/plan",post(plan))
@@ -66,11 +67,7 @@ async fn object(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P)->ApiResult<Res
 }
 async fn enter(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<EnterSessionRequest>)->ApiResult<Response>{
     let w=param(&p,"worldId")?;
-    let result=paper::enter(&s.svc(),&ctx,&w,&req).await?;
-    // Do not return an integrated world payload, game join address or invite.
-    Ok(reply(&serde_json::json!({"action":result.action,"assignment":result.assignment,
-        "waiterSessionId":result.waiter_session_id,"phase":result.runtime.phase,
-        "runtimeEpoch":result.runtime.runtime_epoch})))
+    Ok(reply(&paper::enter(&s.svc(),&ctx,&w,&req).await?))
 }
 async fn cancel(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<CancelWaitingRequest>)->ApiResult<Response>{
     let w=param(&p,"worldId")?;
@@ -78,6 +75,10 @@ async fn cancel(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<
     paper::require_workspace(&svc,&ctx,&w).await?;
     sw_core::service::session::cancel_waiting(&svc,&ctx,&w,&req,sw_core::time::now()).await?;
     Ok(reply(&serde_json::json!({"cancelled":true})))
+}
+async fn renew(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<PaperAuthority>)->ApiResult<Response>{
+    let w=param(&p,"worldId")?;
+    Ok(reply(&paper::renew(&s.svc(),&ctx,&w,&req).await?))
 }
 async fn progress(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<PaperAuthority>)->ApiResult<Response>{
     let w=param(&p,"worldId")?;

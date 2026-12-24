@@ -7,7 +7,7 @@ use sw_db::{DbError, repo::{paper::PaperReject, WorldStorageBinding}};
 use tokio::sync::Semaphore;
 
 use super::{ServiceContext, runtime_access::*, session, paper_manifest};
-use crate::{http_error::{HttpError, HttpResult}, request::RequestContext, time};
+use crate::{http_error::{HttpError, HttpResult}, request::RequestContext, realtime::ReleaseHostResult, time};
 
 static WRITERS: Semaphore = Semaphore::const_new(4);
 static VERIFIERS: Semaphore = Semaphore::const_new(2);
@@ -74,9 +74,36 @@ pub async fn list(svc:&ServiceContext,ctx:&RequestContext)->HttpResult<Vec<Paper
     svc.repository.paper_workspaces(&ctx.player_uuid).await.map_err(map_error)
 }
 
-pub async fn enter(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:&EnterSessionRequest)->HttpResult<EnterSessionResponse>{
+pub async fn enter(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:&EnterSessionRequest)->HttpResult<serde_json::Value>{
     require_workspace(svc,ctx,world).await?;
-    session::enter_session(svc,ctx,world,request,time::now()).await
+    let actor=session_actor_of(svc,ctx,world).await?;
+    let waiter=request.waiter_session_id.clone();
+    let ack=request.acknowledge_unclean_shutdown==Some(true);
+    // Unlike the integrated mod, the desktop pilot cannot safely reattach
+    // to a running process on another computer with the same account.
+    svc.realtime.registry.call(world,move|c|Box::pin(async move{
+        let now=time::now();
+        let status=c.runtime_status(&actor,now).await?;
+        if status.host_uuid.as_deref()==Some(actor.player_uuid.as_str()) {
+            return Err(HttpError::new(409,"paper_lease_in_use","This account already holds the workspace lease."));
+        }
+        let result=c.enter_session(&actor,waiter.as_deref(),ack,now).await?;
+        Ok(serde_json::json!({"action":result.action,"assignment":result.assignment,
+            "waiterSessionId":result.waiter_session_id,"phase":result.runtime.phase,
+            "runtimeEpoch":result.runtime.runtime_epoch}))
+    })).await
+}
+
+pub async fn renew(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:&PaperAuthority)->HttpResult<serde_json::Value>{
+    require_workspace(svc,ctx,world).await?;
+    // No join target: reserve the coordinator while a local LAN pilot plays,
+    // but do not advertise a routable gameplay endpoint or mark it live.
+    let result=session::heartbeat_host(svc,ctx,world,&HeartbeatRequest{
+        runtime_epoch:Some(authority.runtime_epoch),host_token:Some(authority.host_token.clone()),
+        join_target:None,minecraft_version:None},time::now()).await?;
+    // The response flattens status; avoid depending on a field layout here.
+    let value=serde_json::to_value(result).map_err(|_|HttpError::internal("Runtime status unavailable."))?;
+    Ok(serde_json::json!({"phase":value["phase"],"runtimeEpoch":value["runtimeEpoch"]}))
 }
 
 pub async fn progress(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:&PaperAuthority)->HttpResult<WorldRuntimeStatus>{
