@@ -30,9 +30,9 @@ class FakeClient:
 
 
 @contextmanager
-def fixture():
-    client = FakeClient()
-    with bridge.BridgeServer(client) as server:
+def fixture(client=None, *, demo_mode=False):
+    client = client or FakeClient()
+    with bridge.BridgeServer(client, demo=demo_mode) as server:
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         worker.start()
         try:
@@ -101,6 +101,16 @@ class BridgeTests(unittest.TestCase):
             for method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"):
                 self.assertEqual(request(server, "api/worlds", method=method)[0], 405)
             self.assertEqual(client.calls, [])
+
+    def test_interactive_demo_is_explicit_and_needs_no_upstream(self):
+        with fixture(demo.DemoClient(), demo_mode=True) as (server, _):
+            status, _, body = request(server)
+            self.assertEqual(status, 200)
+            self.assertIn(b"DEMO: synthetic fixtures only", body)
+            status, _, body = request(server, "api/worlds/demo-world/compare/demo-42/demo-41")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["totals"]["removed"]["files"], 4)
+            self.assertEqual(request(server, "api/worlds/real-world/history")[0], 404)
 
     def test_safe_upstream_failure(self):
         with fixture() as (server, client):

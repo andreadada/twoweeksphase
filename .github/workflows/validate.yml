@@ -45,7 +45,9 @@ jobs:
       - name: Companion offline, loopback and artifact regression tests
         run: PYTHONPATH=packages/companion python3 -m unittest discover -s packages/companion/tests -v
       - name: Check Companion browser code
-        run: node --check packages/companion/twp_companion/assets/app.js
+        run: |
+          node --check packages/companion/twp_companion/assets/app.js
+          node --test packages/companion/tests/browser.test.cjs
       - run: sh -n deploy/coolify/local-storage-lock.sh && sh -n deploy/coolify/local-start-locked.sh
       - run: bash -n scripts/operations/local-docker-smoke.sh
   standalone-docker:

@@ -54,6 +54,8 @@ def build_parser():
     serve = _api_parser(sub, "serve", "Open the interactive local read-only dashboard")
     serve.add_argument("--port", type=int, default=0, help="Loopback port; 0 chooses an available port")
 
+    live_demo = sub.add_parser("serve-demo", help="Open the interactive dashboard with synthetic fixtures only")
+    live_demo.add_argument("--port", type=int, default=0)
     example = sub.add_parser("demo", help="Generate an explicitly synthetic offline dashboard")
     example.add_argument("--output", required=True)
     plan = _cache_parser(sub, "instance-plan", "Inspect verified artifact availability and local approvals")
@@ -106,6 +108,9 @@ def _client(origin):
 
 def execute(args):
     command = args.command
+    if command == "serve-demo":
+        bridge.serve(demo.DemoClient(), args.port, demo=True)
+        return 0
     if command == "demo":
         world, revisions, comparison = demo.sample()
         report.write_new(args.output, report.render(world, revisions, comparison, demo=True))

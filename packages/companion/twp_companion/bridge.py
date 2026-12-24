@@ -28,8 +28,9 @@ class BridgeServer(HTTPServer):
     # sharing a backend Client across threads. Loopback only.
     allow_reuse_address = False
 
-    def __init__(self, client, port=0):
+    def __init__(self, client, port=0, *, demo=False):
         self.client = client
+        self.demo = demo
         self.nonce = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
         self.authority = f"127.0.0.1:{self.server_address[1]}"
@@ -113,6 +114,11 @@ class Handler(BaseHTTPRequestHandler):
             filename, content_type = ASSET_TYPES[relative]
             try:
                 payload = (ASSETS / filename).read_bytes()
+                if filename == "index.html" and self.server.demo:
+                    payload = payload.replace("Local · read-only".encode(), "DEMO · read-only".encode())
+                    payload = payload.replace(
+                        b"This private browser session is served by your local Companion process.",
+                        b"DEMO: synthetic fixtures only. No account, API or Minecraft world is connected.")
             except OSError:
                 self._error(500, "Dashboard asset unavailable.")
                 return
@@ -148,10 +154,12 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = _read_only
 
 
-def serve(client, port=0):
+def serve(client, port=0, *, demo=False):
     if type(port) is not int or not 0 <= port <= 65535:
         raise model.InvalidData("Invalid local port.")
-    with BridgeServer(client, port) as server:
+    with BridgeServer(client, port, demo=demo) as server:
+        if demo:
+            print("Synthetic demo — no account, token or upstream requests.")
         print("Open this private local dashboard URL in your browser:")
         print(server.url)
         print("Keep the URL private. Press Ctrl+C to stop the local process.")
