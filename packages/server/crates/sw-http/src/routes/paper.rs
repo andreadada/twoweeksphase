@@ -94,7 +94,8 @@ async fn publish(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json
 fn authority(headers:&HeaderMap)->ApiResult<PaperAuthority>{
     let invalid=||HttpError::new(400,"invalid_paper_authority","A current host lease is required.");
     let single=|name:&str|->Result<&str,HttpError>{
-        let mut values=headers.get_all(name).iter();
+        let all=headers.get_all(name);
+        let mut values=all.iter();
         let value=values.next().and_then(|v|v.to_str().ok()).filter(|v|!v.is_empty()).ok_or_else(invalid)?;
         if values.next().is_some(){return Err(invalid());}
         Ok(value)

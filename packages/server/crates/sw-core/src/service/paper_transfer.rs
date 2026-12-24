@@ -9,6 +9,7 @@ use tokio::sync::Semaphore;
 use super::{ServiceContext, runtime_access::*, session, paper_manifest};
 use crate::{http_error::{HttpError, HttpResult}, request::RequestContext, time};
 
+static WRITERS: Semaphore = Semaphore::const_new(4);
 static VERIFIERS: Semaphore = Semaphore::const_new(2);
 const TRANSFER_PHASES: &[WorldRuntimePhase] = &[WorldRuntimePhase::HostStarting];
 
@@ -110,10 +111,16 @@ pub async fn put(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:Pa
     let actor=session_actor_of(svc,ctx,world).await?;
     let repo=svc.repository.clone();
     let (w,p,d)=(world.to_owned(),ctx.player_uuid.clone(),digest.to_owned());
-    svc.realtime.registry.call(world,move|c|Box::pin(async move{
-        c.validate_host_authority(&actor,Some(authority.runtime_epoch),Some(&authority.host_token),TRANSFER_PHASES,time::now()).await?;
-        repo.paper_put(&w,&p,&d,bytes).await.map_err(map_error)
-    })).await
+    let permit=WRITERS.try_acquire().map_err(|_|HttpError::new(429,"paper_busy","Paper upload is busy."))?;
+    let realtime=svc.realtime.clone();
+    tokio::spawn(async move {
+        let _permit=permit;
+        let wid=w.clone();
+        realtime.registry.call(&wid,move|c|Box::pin(async move{
+            c.validate_host_authority(&actor,Some(authority.runtime_epoch),Some(&authority.host_token),TRANSFER_PHASES,time::now()).await?;
+            repo.paper_put(&w,&p,&d,bytes).await.map_err(map_error)
+        })).await
+    }).await.map_err(|_|HttpError::new(500,"paper_task_failed","Transfer task failed."))?
 }
 
 pub async fn publish(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:PaperCandidateRequest)->HttpResult<PaperRevisionSummary>{
@@ -121,19 +128,20 @@ pub async fn publish(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:
     require_host_authority(svc,ctx,world,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
     let permit=VERIFIERS.try_acquire().map_err(|_|HttpError::new(429,"paper_busy","Paper verification is busy."))?;
     let candidate=paper_manifest::validate(world,request.manifest_json)?;
-    svc.repository.paper_verify(world,&ctx.player_uuid,candidate.clone()).await.map_err(map_error)?;
-    // Re-fetch membership and validate the lease after verification. The
-    // transaction rechecks active membership and expected parent under
-    // the same coordinator lock used by takeover/release.
     let actor=session_actor_of(svc,ctx,world).await?;
     let repo=svc.repository.clone();
+    let realtime=svc.realtime.clone();
     let (w,p)=(world.to_owned(),ctx.player_uuid.clone());
-    let result=svc.realtime.registry.call(world,move|c|Box::pin(async move{
-        c.validate_host_authority(&actor,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
-        repo.paper_publish(&w,&p,candidate).await.map_err(map_error)
-    })).await;
-    drop(permit);
-    result
+    // Detached task retains both permit and coordinator lock even if HTTP disconnects.
+    tokio::spawn(async move {
+        let _permit=permit;
+        repo.paper_verify(&w,&p,candidate.clone()).await.map_err(map_error)?;
+        let wid=w.clone();
+        realtime.registry.call(&wid,move|c|Box::pin(async move{
+            c.validate_host_authority(&actor,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
+            repo.paper_publish(&w,&p,candidate).await.map_err(map_error)
+        })).await
+    }).await.map_err(|_|HttpError::new(500,"paper_task_failed","Publication task failed."))?
 }
 
 pub async fn head(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<Option<String>>{
