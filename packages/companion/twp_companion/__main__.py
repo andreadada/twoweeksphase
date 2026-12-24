@@ -1,0 +1,169 @@
+"""Explicit local commands for the experimental Companion."""
+import argparse
+import getpass
+import json
+import sys
+import warnings
+
+from . import api, bridge, cache, demo, instance, mobile, model, report
+
+
+def print_json(data):
+    print(json.dumps(data, indent=2, ensure_ascii=True))
+
+
+def _api_parser(sub, name, description):
+    parser = sub.add_parser(name, help=description)
+    parser.add_argument("--api", required=True, help="Trusted engine HTTPS origin or literal loopback HTTP")
+    return parser
+
+
+def _world(parser):
+    parser.add_argument("--world", required=True, help="Authorized world ID")
+
+
+def _pair(parser, required=False):
+    parser.add_argument("--before", required=required, help="Earlier or comparison-source snapshot ID")
+    parser.add_argument("--after", required=required, help="Comparison-target snapshot ID")
+
+
+def _cache_parser(sub, name, description):
+    parser = sub.add_parser(name, help=description)
+    parser.add_argument("--manifest", required=True, help="Local experimental Paper instance descriptor")
+    parser.add_argument("--cache", required=True, help="Dedicated private artifact cache directory")
+    parser.add_argument("--cache-limit", type=int, default=cache.DEFAULT_LIMIT, help="Maximum cache bytes")
+    return parser
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="python -m twp_companion",
+        description="Read-only Companion dashboard and offline Paper artifact preparation preview.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    _api_parser(sub, "worlds", "List authorized worlds without identity or credential details")
+    history = _api_parser(sub, "history", "List a world's retained snapshots")
+    _world(history)
+    compare = _api_parser(sub, "compare", "Compare two authorized snapshots")
+    _world(compare)
+    _pair(compare, required=True)
+    dashboard = _api_parser(sub, "dashboard", "Create a private offline HTML revision report")
+    _world(dashboard)
+    _pair(dashboard)
+    dashboard.add_argument("--output", required=True, help="New HTML file; never overwritten")
+    serve = _api_parser(sub, "serve", "Open the interactive local read-only dashboard")
+    serve.add_argument("--port", type=int, default=0, help="Loopback port; 0 chooses an available port")
+
+    example = sub.add_parser("demo", help="Generate an explicitly synthetic offline dashboard")
+    example.add_argument("--output", required=True)
+    plan = _cache_parser(sub, "instance-plan", "Inspect verified artifact availability and local approvals")
+    plan.add_argument("--approvals", help="Local approval JSON; absent means nothing is approved")
+    add = _cache_parser(sub, "cache-add", "Verify and store an explicitly supplied local artifact")
+    add.add_argument("--digest", required=True)
+    add.add_argument("--file", required=True)
+    stage = _cache_parser(sub, "instance-stage", "Stage approved cached JARs in a new directory without execution")
+    stage.add_argument("--approvals", required=True)
+    stage.add_argument("--destination", required=True)
+    diff = sub.add_parser("instance-compare", help="Compare two local instance descriptors")
+    diff.add_argument("--before", required=True)
+    diff.add_argument("--after", required=True)
+    check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
+    check.add_argument("--input", required=True)
+    check.add_argument("--require-handoff", action="store_true")
+    return parser
+
+
+def _client(origin):
+    # No token argument, environment lookup, shell history, automatic access
+    # to the mod's credential store or credential file. Require a real TTY.
+    origin = api.origin(origin)
+    if not sys.stdin.isatty():
+        raise model.InvalidData("An interactive terminal is required for the session prompt.")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            token = getpass.getpass("Authorized engine session token (hidden): ")
+    except (getpass.GetPassWarning, EOFError):
+        raise model.InvalidData("Secure interactive session input is unavailable.") from None
+    return api.Client(origin, token)
+
+
+def execute(args):
+    command = args.command
+    if command == "demo":
+        world, revisions, comparison = demo.sample()
+        report.write_new(args.output, report.render(world, revisions, comparison, demo=True))
+        print("Created synthetic dashboard. Open the new HTML file locally.")
+        return 0
+    if command in {"worlds", "history", "compare", "dashboard", "serve"}:
+        # Validate IDs before prompting for credentials.
+        if hasattr(args, "world"):
+            model.identifier(args.world)
+        if hasattr(args, "before"):
+            if (args.before is None) != (args.after is None):
+                raise model.InvalidData("Provide both revision identifiers or neither.")
+            if args.before is not None:
+                model.identifier(args.before)
+                model.identifier(args.after)
+        client = _client(args.api)
+        if command == "worlds":
+            print_json(client.worlds())
+        elif command == "history":
+            print_json(client.history(args.world))
+        elif command == "compare":
+            print_json(client.compare(args.world, args.before, args.after))
+        elif command == "serve":
+            bridge.serve(client, args.port)
+        else:
+            world = next((w for w in client.worlds() if w["id"] == args.world), None)
+            if world is None:
+                raise model.InvalidData("Selected world is not accessible.")
+            revisions = client.history(args.world)
+            pair = model.choose_pair(revisions, args.before, args.after)
+            comparison = client.compare(args.world, *pair) if pair else None
+            report.write_new(args.output, report.render(world, revisions, comparison))
+            print("Created private offline dashboard. Open the new HTML file locally.")
+        return 0
+    if command == "mobile-check":
+        value = mobile.evaluate(instance.read_json(args.input))
+        print_json(value)
+        ready = value["recordedHandoffChecksPass" if args.require_handoff else "recordedCrossplayChecksPass"]
+        return 0 if ready else 3
+    if command == "instance-compare":
+        print_json(instance.compare_instances(instance.load_instance(args.before),
+                                              instance.load_instance(args.after)))
+        return 0
+    descriptor = instance.load_instance(args.manifest)
+    local_cache = cache.Cache(args.cache, args.cache_limit)
+    if command == "cache-add":
+        artifact = descriptor.artifacts().get(instance.digest(args.digest))
+        if artifact is None:
+            raise model.InvalidData("Digest not declared by this instance.")
+        result = local_cache.add(args.file, artifact)
+        print_json({"status": result, "sha256": artifact.sha256, "size": artifact.size})
+    elif command == "instance-plan":
+        print_json(local_cache.plan(descriptor, instance.load_approvals(args.approvals)))
+    elif command == "instance-stage":
+        receipt = local_cache.stage(descriptor, instance.load_approvals(args.approvals), args.destination)
+        print_json({"stagedArtifactCount": receipt["stagedArtifactCount"],
+                    "launchReady": False, "worldAndPluginStatePresent": False})
+    return 0
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return execute(args)
+    except (api.ApiFailure, cache.CacheFailure, model.InvalidData) as error:
+        print("Companion: " + str(error), file=sys.stderr)
+        return 2
+    except (OSError, UnicodeError, RecursionError):
+        print("Companion: local I/O or data error; no automatic recovery was attempted.", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("Companion: stopped.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

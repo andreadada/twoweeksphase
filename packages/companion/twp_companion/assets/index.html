@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>TwoWeeksPhase Companion — local preview</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <p class="eyebrow">TwoWeeksPhase / Companion preview</p>
+        <h1>World changes</h1>
+        <p class="muted">Inspect retained snapshots without modifying your world.</p>
+      </div>
+      <span class="tag">Local · read-only</span>
+    </header>
+    <p class="notice">This private browser session is served by your local Companion process. Keep its URL private. No hosting, plugin execution or cross-play control is enabled.</p>
+    <section class="panel controls" aria-labelledby="world-title">
+      <div class="section-title">
+        <h2 id="world-title">Worlds</h2>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
+      <label for="world-select">Select an authorized world</label>
+      <select id="world-select" disabled><option>Loading worlds…</option></select>
+      <p class="muted" id="world-message" role="status" aria-live="polite"></p>
+      <div id="world-metrics" class="grid" aria-live="polite"></div>
+    </section>
+    <section class="panel" aria-labelledby="changes-title">
+      <h2 id="changes-title">Compare revisions</h2>
+      <div class="pair">
+        <div><label for="before">Before</label><select id="before" disabled></select></div>
+        <div><label for="after">After</label><select id="after" disabled></select></div>
+        <button id="compare" type="button" disabled>Compare</button>
+      </div>
+      <p class="muted" id="compare-message" role="status" aria-live="polite"></p>
+      <div id="change-metrics" class="grid" aria-live="polite"></div>
+      <div id="category-section" hidden>
+        <h3>Changes by category</h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Category</th><th>Added</th><th>Modified</th><th>Removed</th><th>Unchanged</th><th>New/changed logical size</th></tr></thead>
+            <tbody id="category-rows"></tbody>
+          </table>
+        </div>
+      </div>
+      <details>
+        <summary>About the comparison</summary>
+        <p class="muted">Counts describe logical files by path and content hash, not individual Minecraft blocks, transferred bytes, cache hits or plugin versions. Repacking identical files is not a logical change. Categories are directory-name heuristics.</p>
+      </details>
+    </section>
+    <section class="panel" aria-labelledby="timeline-title">
+      <h2 id="timeline-title">Retained history</h2>
+      <label for="filter">Filter by revision, date or version</label>
+      <input id="filter" type="search" placeholder="Search revisions…" disabled>
+      <p class="muted" id="history-message" role="status" aria-live="polite"></p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Revision</th><th>Created (UTC)</th><th>Minecraft</th><th>Files</th><th>Logical size</th><th>State</th></tr></thead>
+          <tbody id="history-rows"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button type="button" id="previous" disabled>Previous</button>
+        <span id="page-status" aria-live="polite"></span>
+        <button type="button" id="next" disabled>Next</button>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="compat-title">
+      <h2 id="compat-title">Cross-play roadmap</h2>
+      <p class="muted">These are acceptance targets, not verified compatibility for the selected world.</p>
+      <div class="compat-grid">
+        <div><strong>Java PC</strong><span>Existing beta baseline</span></div>
+        <div><strong>Bedrock Windows</strong><span>Required experiment</span></div>
+        <div><strong>Bedrock Android</strong><span>Required experiment</span></div>
+        <div><strong>Bedrock iOS / iPadOS</strong><span>Required experiment</span></div>
+      </div>
+      <p class="muted">Paper, Geyser, Floodgate, plugin synchronization and console support remain separate development milestones.</p>
+    </section>
+    <footer>Independent Minecraft project. Not approved by or associated with Mojang or Microsoft. Local data reflects separate reads, not a live subscription.</footer>
+  </main>
+</body>
+</html>
