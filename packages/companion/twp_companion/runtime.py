@@ -6,8 +6,6 @@ required. No image pulls, downloads, shell commands from manifests, host
 network, arbitrary mounts, or automatic EULA acceptance.
 """
 from dataclasses import dataclass
-import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -151,11 +149,11 @@ def _docker_env():
     return env
 
 
-def _docker_output(arguments):
+def _docker_output(arguments, *, combined=False):
     try:
         completed = subprocess.run(["docker", "--context", "default", *arguments],
                                    env=_docker_env(), stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT if combined else subprocess.DEVNULL,
                                    timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired):
         raise RuntimeFailure("Local Docker command was unavailable or timed out.") from None
@@ -167,7 +165,7 @@ def _docker_output(arguments):
 class Docker:
     """Small adapter, injectable for tests. No shell is ever invoked."""
 
-    def preflight(self, options):
+    def preflight(self, options, java_major):
         context = _docker_output(["context", "inspect", "default", "--format", "{{json .Endpoints.docker.Host}}"])
         endpoint = revisions.decode(context)
         if not isinstance(endpoint, str) or not endpoint.startswith(("unix://", "npipe://")):
@@ -176,6 +174,15 @@ class Docker:
                                                    "--format", "{{json .RepoDigests}}"]))
         if not isinstance(digests, list) or options.image not in digests:
             raise RuntimeFailure("The reviewed pinned runtime image is not available locally.")
+        # Verify the actual JVM in the reviewed image with no mounts/network.
+        version = _docker_output(["run", "--rm", "--pull=never", "--network", "none",
+                                  "--read-only", "--cap-drop", "ALL",
+                                  "--security-opt", "no-new-privileges",
+                                  "--memory", "256m", "--pids-limit", "64",
+                                  "--user", f"{options.uid}:{options.gid}",
+                                  "--entrypoint", "java", options.image, "-version"], combined=True)
+        if java_version(version) != java_major:
+            raise RuntimeFailure("Local runtime image Java major does not match the pinned descriptor.")
 
     def start(self, command):
         try:
@@ -193,6 +200,14 @@ class Docker:
         output = _docker_output(["container", "ls", "-a", "--filter", f"name=^{name}$",
                                  "--format", "{{.Names}}"])
         return not output.strip()
+
+
+def java_version(output):
+    match = re.search(rb'(?:openjdk|java) version "([0-9]+)(?:\.([0-9]+))?[^"]*"', output)
+    if not match:
+        raise RuntimeFailure("Could not verify local image Java version.")
+    first = int(match.group(1))
+    return int(match.group(2)) if first == 1 and match.group(2) else first
 
 
 def _readiness(stream, event):
@@ -240,7 +255,7 @@ def run_smoke(store, manifest_id, stage, approvals, approved_policy, options, *,
         # implemented. Do not start cross-play configs as though they were safe.
         raise RuntimeFailure("Cross-play runtime launch requires the separate bridge identity integration.")
     backend = backend or Docker()
-    backend.preflight(options)
+    backend.preflight(options, rev.descriptor.runtime.java_major)
     name = "twp-paper-" + secrets.token_hex(16)
     command = docker_command(stage, name, options, rev.descriptor.runtime.java_major)
     marker = marker_directory(stage)
@@ -301,7 +316,10 @@ def run_smoke(store, manifest_id, stage, approvals, approved_policy, options, *,
                     pass
         if process is not None:
             if process.stdin:
-                process.stdin.close()
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
             # Do not close a stream while a possibly still-running reader
             # holds its lock; retain marker and let the operator recover.
             if reader is not None and process.poll() is not None:
