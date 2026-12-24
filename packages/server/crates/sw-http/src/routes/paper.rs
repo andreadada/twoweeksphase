@@ -19,6 +19,7 @@ pub fn routes()->Router<Arc<AppState>>{
         .route("/paper/worlds/{worldId}/revisions/{manifestId}/objects/{digest}",get(object))
         .route("/paper/worlds/{worldId}/lease",post(enter))
         .route("/paper/worlds/{worldId}/progress",post(progress))
+        .route("/paper/worlds/{worldId}/cancel",post(cancel))
         .route("/paper/worlds/{worldId}/release",post(release))
         .route("/paper/worlds/{worldId}/plan",post(plan))
         .route("/paper/worlds/{worldId}/objects/{digest}",put(upload))
@@ -70,6 +71,13 @@ async fn enter(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<E
     Ok(reply(&serde_json::json!({"action":result.action,"assignment":result.assignment,
         "waiterSessionId":result.waiter_session_id,"phase":result.runtime.phase,
         "runtimeEpoch":result.runtime.runtime_epoch})))
+}
+async fn cancel(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<CancelWaitingRequest>)->ApiResult<Response>{
+    let w=param(&p,"worldId")?;
+    let svc=s.svc();
+    paper::require_workspace(&svc,&ctx,&w).await?;
+    sw_core::service::session::cancel_waiting(&svc,&ctx,&w,&req,sw_core::time::now()).await?;
+    Ok(reply(&serde_json::json!({"cancelled":true})))
 }
 async fn progress(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<PaperAuthority>)->ApiResult<Response>{
     let w=param(&p,"worldId")?;

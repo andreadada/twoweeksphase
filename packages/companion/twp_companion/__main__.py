@@ -6,7 +6,7 @@ import os
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote
 
 
 def print_json(data):
@@ -148,13 +148,27 @@ def build_parser():
     smoke.add_argument("--shutdown-seconds", type=int, default=60)
     smoke.add_argument("--accept-minecraft-eula", action="store_true")
     smoke.add_argument("--confirm-reviewed-image", action="store_true")
+    _api_parser(sub, "paper-worlds", "List experimental Paper workspaces")
+    create = _api_parser(sub, "paper-create", "Create a separate Paper workspace")
+    create.add_argument("--name", required=True)
+    history_paper = _api_parser(sub, "paper-history", "List published Paper revisions")
+    _world(history_paper)
+    push = _revision_parser(sub, "paper-push", "Publish reviewed state to the opt-in transfer pilot")
+    push.add_argument("--api", required=True)
+    _manifest_id(push)
+    _policy_digest(push)
+    push.add_argument("--confirm-reviewed-transfer", action="store_true")
+    pull = _revision_parser(sub, "paper-pull", "Import a published revision without changing local HEAD")
+    pull.add_argument("--api", required=True)
+    pull.add_argument("--manifest-id")
+    _policy_digest(pull)
     check = sub.add_parser("mobile-check", help="Evaluate recorded Java/Bedrock mobile acceptance evidence")
     check.add_argument("--input", required=True)
     check.add_argument("--require-handoff", action="store_true")
     return parser
 
 
-def _client(origin):
+def _client(origin, client_type=api.Client):
     # No token argument, environment lookup, shell history, automatic access
     # to the mod's credential store or credential file. Require a real TTY.
     origin = api.origin(origin)
@@ -166,7 +180,7 @@ def _client(origin):
             token = getpass.getpass("Authorized engine session token (hidden): ")
     except (getpass.GetPassWarning, EOFError):
         raise model.InvalidData("Secure interactive session input is unavailable.") from None
-    return api.Client(origin, token)
+    return client_type(origin, token)
 
 
 def execute_revision(args):
@@ -216,6 +230,22 @@ def execute_revision(args):
 
 def execute(args):
     command = args.command
+    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull"}:
+        client = _client(args.api, remote.PaperClient)
+        if command == "paper-worlds":
+            print_json(client.paper_worlds())
+        elif command == "paper-create":
+            print_json(client.create(args.name))
+        elif command == "paper-history":
+            print_json(client.history(args.world))
+        else:
+            store = revisions.Store(args.store, args.world, args.store_limit)
+            if command == "paper-push":
+                print_json(client.push(store, args.manifest_id, approved_policy=args.approved_policy,
+                                       confirmed=args.confirm_reviewed_transfer))
+            else:
+                print_json(client.pull(store, args.manifest_id, approved_policy=args.approved_policy))
+        return 0
     if command.startswith("revision-") or command == "runtime-smoke":
         return execute_revision(args)
     if command == "serve-demo":
