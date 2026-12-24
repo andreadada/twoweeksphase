@@ -23,8 +23,8 @@ pub struct PaperFile {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PaperManifest {
     pub schema_version: u32,
-    pub descriptor: Value,
-    pub policy: Value,
+    pub descriptor: PaperDescriptor,
+    pub policy: PaperPolicy,
     pub parent_manifest: Option<String>,
     pub files: Vec<PaperFile>,
 }
@@ -95,4 +95,79 @@ pub struct PaperCreateRequest {
 pub struct PaperAuthority {
     pub runtime_epoch: i64,
     pub host_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperDescriptor {
+    pub schema_version: u32,
+    pub world_id: String,
+    pub revision_id: String,
+    pub parent_revision_id: Option<String>,
+    pub runtime: PaperRuntime,
+    pub plugins: Vec<PaperPlugin>,
+    pub crossplay: PaperCrossplay,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperRuntime {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub minecraft_version: String,
+    pub build: String,
+    pub java_major: u32,
+    pub server: PaperArtifact,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperArtifact {
+    pub sha256: String,
+    pub size: i64,
+    pub source: String,
+    pub license: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperPlugin {
+    pub id: String,
+    pub version: String,
+    pub artifact: PaperArtifact,
+    pub depends_on: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperCrossplay {
+    pub enabled: bool,
+    pub geyser_plugin_id: Option<String>,
+    pub floodgate_plugin_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperPolicy {
+    pub schema_version: u32,
+    pub world_roots: Vec<String>,
+    pub config_paths: Vec<String>,
+    pub plugin_state: PaperPluginState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperPluginState {
+    pub schema_version: u32,
+    pub world_id: String,
+    pub entries: Vec<PaperStateEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperStateEntry {
+    pub plugin_id: String,
+    pub directory: String,
+    pub path: String,
+    pub kind: String,
 }

@@ -3,6 +3,8 @@
 
 pub mod account;
 pub mod members;
+pub mod paper_transfer;
+pub mod paper_manifest;
 pub mod runtime_access;
 pub mod revision_compare;
 pub mod session;

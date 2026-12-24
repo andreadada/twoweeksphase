@@ -75,6 +75,8 @@ pub struct Config {
     /// Box-only: local filesystem blob root when `active_storage_provider` is `r2`
     /// (the fs provider stands in for R2).
     pub fs_blob_root: Option<PathBuf>,
+    /// Explicit small self-hosted transfer pilot; no gameplay routing.
+    pub paper_transfer_enabled: bool,
     /// `S3_LINK_ENABLED`: ops kill switch for the S3 bring-your-own-bucket
     /// link flow (the browser form and new s3 link sessions).
     pub s3_link_enabled: bool,
@@ -127,6 +129,7 @@ impl Default for Config {
             relay_token_key_b64: None,
             master_key_file: None,
             fs_blob_root: None,
+            paper_transfer_enabled: false,
             s3_link_enabled: false,
             allow_insecure_s3_endpoint: false,
             test_routes: false,

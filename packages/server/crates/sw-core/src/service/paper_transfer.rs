@@ -1,0 +1,160 @@
+//! Opt-in, bounded Paper state exchange. It deliberately never marks a game
+//! host live or advertises a join target. All writes reuse the existing
+//! coordinator's epoch/token fencing, with a final transaction inside the
+//! coordinator lock. The legacy integrated-world protocol is separate.
+use sw_contracts::*;
+use sw_db::{DbError, repo::{paper::PaperReject, WorldStorageBinding}};
+use tokio::sync::Semaphore;
+
+use super::{ServiceContext, runtime_access::*, session, paper_manifest};
+use crate::{HttpError, HttpResult, request::RequestContext, time};
+
+static VERIFIERS: Semaphore = Semaphore::const_new(2);
+const TRANSFER_PHASES: &[WorldRuntimePhase] = &[WorldRuntimePhase::HostStarting];
+
+pub fn map_error(error: DbError) -> HttpError {
+    if let DbError::Upstream(ref boxed) = error {
+        if let Some(reason) = boxed.downcast_ref::<PaperReject>() {
+            return match reason {
+                PaperReject::Missing=>HttpError::new(404,"paper_not_found","Paper workspace or revision not found."),
+                PaperReject::Forbidden=>HttpError::new(403,"forbidden","Paper workspace membership is required."),
+                PaperReject::Stale=>HttpError::new(409,"paper_head_changed","The published revision changed."),
+                PaperReject::Lineage=>HttpError::new(409,"paper_lineage_invalid","The revision lineage is invalid."),
+                PaperReject::Incomplete=>HttpError::new(409,"paper_objects_missing","Required objects are missing."),
+                PaperReject::Corrupt=>HttpError::new(422,"paper_object_invalid","Paper object or file verification failed."),
+                PaperReject::Capacity=>HttpError::new(507,"paper_capacity","The experimental transfer storage limit was reached."),
+            };
+        }
+    }
+    error.into()
+}
+
+fn enabled(svc: &ServiceContext) -> HttpResult<()> {
+    if !svc.config.paper_transfer_enabled {
+        return Err(HttpError::new(404,"paper_disabled","Experimental Paper transfer is not available."));
+    }
+    Ok(())
+}
+
+pub async fn require_workspace(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<()> {
+    enabled(svc)?;
+    svc.repository.paper_head(world,&ctx.player_uuid).await.map_err(map_error)?;
+    Ok(())
+}
+
+/// Always enforced, even if the transfer feature is later disabled.
+pub async fn require_integrated(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<()> {
+    if svc.repository.is_paper_workspace(world).await? {
+        require_active_membership(svc,ctx,world).await?;
+        return Err(HttpError::new(409,"paper_client_required","Use the experimental Paper Companion for this workspace."));
+    }
+    Ok(())
+}
+
+pub async fn create(svc:&ServiceContext,ctx:&RequestContext,name:&serde_json::Value)->HttpResult<PaperWorkspace>{
+    enabled(svc)?;
+    if let Some(max)=svc.config.max_active_worlds.filter(|v|*v>0) {
+        if svc.repository.count_active_worlds().await? >= max {
+            return Err(HttpError::new(503,"world_capacity_reached","World capacity reached."));
+        }
+    }
+    let name=super::worlds::require_valid_world_name(Some(name))?;
+    if name.chars().any(|c|c.is_control()) {
+        return Err(HttpError::new(400,"invalid_world_name","World name is invalid."));
+    }
+    let binding=WorldStorageBinding{provider:svc.storage_provider.provider(),storage_account_id:None};
+    let world=svc.repository.create_paper_world(&ctx.actor(),&name,&crate::ids::slugify(&name),binding)
+        .await.map_err(map_error)?;
+    Ok(PaperWorkspace{world_id:world.summary.id,name:world.summary.name,head_manifest:None})
+}
+
+pub async fn list(svc:&ServiceContext,ctx:&RequestContext)->HttpResult<Vec<PaperWorkspace>>{
+    enabled(svc)?;
+    svc.repository.paper_workspaces(&ctx.player_uuid).await.map_err(map_error)
+}
+
+pub async fn enter(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:&EnterSessionRequest)->HttpResult<EnterSessionResponse>{
+    require_workspace(svc,ctx,world).await?;
+    session::enter_session(svc,ctx,world,request,time::now()).await
+}
+
+pub async fn progress(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:&PaperAuthority)->HttpResult<WorldRuntimeStatus>{
+    require_workspace(svc,ctx,world).await?;
+    session::set_host_startup_progress(svc,ctx,world,&HostStartupProgressRequest{
+        runtime_epoch:Some(authority.runtime_epoch),host_token:Some(authority.host_token.clone()),
+        label:Some("Preparing Paper revision".into()),mode:None,fraction:None},time::now()).await
+}
+
+pub async fn release(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:&PaperAuthority)->HttpResult<ReleaseHostResult>{
+    require_workspace(svc,ctx,world).await?;
+    // The pilot has no live game. Unpublished uploads are never authoritative,
+    // so cancellation can safely release the startup lease gracefully.
+    session::release_host(svc,ctx,world,&ReleaseHostRequest{snapshot_id:None,
+        graceful:Some(serde_json::Value::Bool(true)),runtime_epoch:Some(authority.runtime_epoch),
+        host_token:Some(authority.host_token.clone())},time::now()).await
+}
+
+pub async fn plan(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:PaperCandidateRequest)->HttpResult<PaperPlan>{
+    require_workspace(svc,ctx,world).await?;
+    require_host_authority(svc,ctx,world,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
+    let candidate=paper_manifest::validate(world,request.manifest_json)?;
+    svc.repository.paper_plan(world,&ctx.player_uuid,candidate).await.map_err(map_error)
+}
+
+pub async fn put(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:PaperAuthority,digest:&str,bytes:Vec<u8>)->HttpResult<bool>{
+    require_workspace(svc,ctx,world).await?;
+    if !paper_manifest::digest(digest) || bytes.is_empty() || bytes.len()>PAPER_CHUNK_BYTES ||
+        paper_manifest::sha(&bytes)!=digest {
+        return Err(HttpError::new(422,"paper_object_invalid","Paper object digest or size mismatch."));
+    }
+    let actor=session_actor_of(svc,ctx,world).await?;
+    let repo=svc.repository.clone();
+    let (w,p,d)=(world.to_owned(),ctx.player_uuid.clone(),digest.to_owned());
+    svc.realtime.registry.call(world,move|c|Box::pin(async move{
+        c.validate_host_authority(&actor,Some(authority.runtime_epoch),Some(&authority.host_token),TRANSFER_PHASES,time::now()).await?;
+        repo.paper_put(&w,&p,&d,bytes).await.map_err(map_error)
+    })).await
+}
+
+pub async fn publish(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:PaperCandidateRequest)->HttpResult<PaperRevisionSummary>{
+    require_workspace(svc,ctx,world).await?;
+    require_host_authority(svc,ctx,world,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
+    let permit=VERIFIERS.try_acquire().map_err(|_|HttpError::new(429,"paper_busy","Paper verification is busy."))?;
+    let candidate=paper_manifest::validate(world,request.manifest_json)?;
+    svc.repository.paper_verify(world,&ctx.player_uuid,candidate.clone()).await.map_err(map_error)?;
+    // Re-fetch membership and validate the lease after verification. The
+    // transaction rechecks active membership and expected parent under
+    // the same coordinator lock used by takeover/release.
+    let actor=session_actor_of(svc,ctx,world).await?;
+    let repo=svc.repository.clone();
+    let (w,p)=(world.to_owned(),ctx.player_uuid.clone());
+    let result=svc.realtime.registry.call(world,move|c|Box::pin(async move{
+        c.validate_host_authority(&actor,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
+        repo.paper_publish(&w,&p,candidate).await.map_err(map_error)
+    })).await;
+    drop(permit);
+    result
+}
+
+pub async fn head(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<Option<String>>{
+    enabled(svc)?;
+    svc.repository.paper_head(world,&ctx.player_uuid).await.map_err(map_error)
+}
+pub async fn history(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<Vec<PaperRevisionSummary>>{
+    enabled(svc)?;
+    svc.repository.paper_history(world,&ctx.player_uuid).await.map_err(map_error)
+}
+pub async fn manifest(svc:&ServiceContext,ctx:&RequestContext,world:&str,id:&str)->HttpResult<String>{
+    require_workspace(svc,ctx,world).await?;
+    if !paper_manifest::digest(id) {return Err(HttpError::new(400,"invalid_paper_id","Invalid revision identifier."));}
+    let raw=svc.repository.paper_manifest(world,&ctx.player_uuid,id).await.map_err(map_error)?;
+    if paper_manifest::sha(raw.as_bytes())!=id {return Err(HttpError::new(502,"paper_manifest_corrupt","Stored manifest is invalid."));}
+    Ok(raw)
+}
+pub async fn object(svc:&ServiceContext,ctx:&RequestContext,world:&str,id:&str,digest:&str)->HttpResult<Vec<u8>>{
+    require_workspace(svc,ctx,world).await?;
+    if !paper_manifest::digest(id)||!paper_manifest::digest(digest){
+        return Err(HttpError::new(400,"invalid_paper_id","Invalid revision or object identifier."));
+    }
+    svc.repository.paper_object(world,&ctx.player_uuid,id,digest).await.map_err(map_error)
+}
