@@ -11,3 +11,7 @@
 Baseline: commit `3afee1a` passed the 16 regular checks in [GitHub Actions](https://github.com/andreadada/twoweeksphase/actions/runs/49429567419). The optional artifact job was skipped. Use the exact test revision when building a candidate and record gameplay evidence separately from CI results.
 
 The priority for the closed beta is one proven loader and Minecraft version with a restored, playable world. Follow [SETUP.md](SETUP.md) and [docs/BETA-CANDIDATE.md](docs/BETA-CANDIDATE.md). The broader runtime matrix and public distribution follow that pilot.
+
+## Post-baseline research and development
+
+The existing closed Java beta remains the first gate. See [Companion and cross-play roadmap](docs/COMPANION-ROADMAP.md) for mandatory Android/iOS Bedrock client acceptance, Paper runtime and plugin state sync, revision dashboard, and desktop Companion. Console support is research only. See [community plan](docs/COMMUNITY.md). Initial offline manifest comparison: `python3 scripts/operations/revision_diff.py BEFORE.json AFTER.json` (same authorized world; logical bytes only). Test with `python3 -m unittest discover -s scripts/operations -p test_revision_diff.py`. No new runtime or public compatibility is claimed.
