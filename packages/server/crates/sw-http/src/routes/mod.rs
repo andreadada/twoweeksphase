@@ -1,6 +1,7 @@
 pub mod account;
 pub mod auth;
 pub mod internal;
+pub mod paper;
 pub mod runtime;
 pub mod snapshots;
 pub mod storage;
@@ -9,7 +10,7 @@ pub mod worlds;
 
 /// Snapshot/blob routes (kept separate so the router assembly reads top-down).
 pub fn extra_routes() -> Option<axum::Router<std::sync::Arc<crate::state::AppState>>> {
-    Some(snapshots::routes().merge(internal::routes()))
+    Some(snapshots::routes().merge(internal::routes()).merge(paper::routes()))
 }
 
 use axum::extract::Path;

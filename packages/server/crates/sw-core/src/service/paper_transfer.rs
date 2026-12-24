@@ -7,7 +7,7 @@ use sw_db::{DbError, repo::{paper::PaperReject, WorldStorageBinding}};
 use tokio::sync::Semaphore;
 
 use super::{ServiceContext, runtime_access::*, session, paper_manifest};
-use crate::{HttpError, HttpResult, request::RequestContext, time};
+use crate::{http_error::{HttpError, HttpResult}, request::RequestContext, time};
 
 static VERIFIERS: Semaphore = Semaphore::const_new(2);
 const TRANSFER_PHASES: &[WorldRuntimePhase] = &[WorldRuntimePhase::HostStarting];
@@ -82,7 +82,7 @@ pub async fn progress(svc:&ServiceContext,ctx:&RequestContext,world:&str,authori
     require_workspace(svc,ctx,world).await?;
     session::set_host_startup_progress(svc,ctx,world,&HostStartupProgressRequest{
         runtime_epoch:Some(authority.runtime_epoch),host_token:Some(authority.host_token.clone()),
-        label:Some("Preparing Paper revision".into()),mode:None,fraction:None},time::now()).await
+        label:Some("Preparing Paper revision".into()),mode:Some(StartupProgressMode::Indeterminate),fraction:None},time::now()).await
 }
 
 pub async fn release(svc:&ServiceContext,ctx:&RequestContext,world:&str,authority:&PaperAuthority)->HttpResult<ReleaseHostResult>{

@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sw_contracts::*;
-use crate::{HttpError, HttpResult};
+use crate::http_error::{HttpError, HttpResult};
 
 fn invalid() -> HttpError {
     HttpError::new(400, "invalid_paper_manifest", "Portable Paper manifest is invalid or unsupported.")
@@ -46,14 +46,14 @@ fn segment(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && value.as_bytes()[0].is_ascii_alphanumeric() &&
         value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c,b'.'|b'_'|b'-')) &&
         !value.ends_with('.') && !device(value) &&
-        !["secret","credential","password","passwd","token","private","apikey","api_key"].iter().any(|s| lower.contains(s)) &&
-        ![".key",".pem",".p12",".pfx",".jks",".keystore",".env","-wal","-shm","-journal",".lock"].iter().any(|s| lower.ends_with(s))
+        !["secret","credential","password","passwd","token","private","apikey","api_key"].iter().any(|s| lower.contains(*s)) &&
+        ![".key",".pem",".p12",".pfx",".jks",".keystore",".env","-wal","-shm","-journal",".lock"].iter().any(|s| lower.ends_with(*s))
 }
 fn path(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     !value.is_empty() && value.len() <= 512 && value.split('/').count() <= 32 &&
         value.split('/').all(segment) &&
-        ![".jar",".class",".exe",".dll",".so",".dylib",".bat",".cmd",".sh",".ps1",".py"].iter().any(|s| lower.ends_with(s))
+        ![".jar",".class",".exe",".dll",".so",".dylib",".bat",".cmd",".sh",".ps1",".py"].iter().any(|s| lower.ends_with(*s))
 }
 fn path_tree<'a>(paths: impl IntoIterator<Item=&'a str>) -> HttpResult<()> {
     let mut spellings = HashMap::<String,String>::new();
@@ -202,7 +202,7 @@ fn policy(value: &mut PaperPolicy, descriptor: &PaperDescriptor) -> HttpResult<H
     value.config_paths.sort();
     if value.schema_version != 1 || value.plugin_state.schema_version != 1 ||
         value.plugin_state.world_id != descriptor.world_id ||
-        value.world_roots != ["world","world_nether","world_the_end"] ||
+        value.world_roots.iter().map(String::as_str).ne(["world","world_nether","world_the_end"]) ||
         value.config_paths.len() > 4 || value.config_paths.windows(2).any(|w|w[0]==w[1]) ||
         value.config_paths.iter().any(|p| !matches!(p.as_str(),
             "bukkit.yml"|"spigot.yml"|"config/paper-global.yml"|"config/paper-world-defaults.yml")) ||
@@ -221,7 +221,7 @@ fn policy(value: &mut PaperPolicy, descriptor: &PaperDescriptor) -> HttpResult<H
             return Err(invalid());
         }
         let lower = entry.path.to_ascii_lowercase();
-        let db = [".db",".sqlite",".sqlite3"].iter().any(|s|lower.ends_with(s));
+        let db = [".db",".sqlite",".sqlite3"].iter().any(|s|lower.ends_with(*s));
         if db != (entry.kind == "sqlite") { return Err(invalid()); }
         if dirs.insert(entry.plugin_id.clone(),entry.directory.clone()).is_some_and(|v|v!=entry.directory) ||
             owners.insert(entry.directory.to_ascii_lowercase(),entry.plugin_id.clone()).is_some_and(|v|v!=entry.plugin_id) {
@@ -264,7 +264,7 @@ pub fn validate(world: &str, raw: String) -> HttpResult<ValidatedPaperManifest> 
             return Err(invalid());
         }
         let lower=file.path.to_ascii_lowercase();
-        if [".db",".sqlite",".sqlite3"].iter().any(|s|lower.ends_with(s)) && kind.is_none_or(|k|k!="sqlite") {
+        if [".db",".sqlite",".sqlite3"].iter().any(|s|lower.ends_with(*s)) && kind.is_none_or(|k|k!="sqlite") {
             return Err(invalid());
         }
         if file.path=="world/level.dat" && file.size>0 {primary=true;}
