@@ -268,3 +268,68 @@ async fn revision_comparison_is_membership_scoped_and_read_only() {
     assert!(revoked.status().is_success());
     assert_eq!(server.get(&path, &guest).await.0, 403);
 }
+
+
+// Upload real synthetic bytes through the production-shaped filesystem
+// route, then compare packed member metadata (not gameplay or a real pack
+// format acceptance test). The load generator uses this same wire shape.
+async fn upload_comparison_fixture(
+    server: &Server, world: &str, session: &str, assignment: &Value,
+    bytes: &'static [u8], hash: &str, base: Option<&str>,
+) -> String {
+    let member = json!({"path":"region/r.0.0.mca","hash":hash,
+        "size":bytes.len(),"contentType":"application/octet-stream"});
+    let descriptor = json!({"packId":"non-region","hash":hash,
+        "size":bytes.len(),"fileCount":1,"files":[member.clone()]});
+    let plan = assert_ok(server.world_post(world, "uploads/prepare", session,
+        json!({"runtimeEpoch":assignment["runtimeEpoch"],"hostToken":assignment["hostToken"],
+            "files":[],"nonRegionPack":descriptor,"regionBundles":[]})).await);
+    let entry = &plan["nonRegionPackUpload"];
+    let key = entry["fullStorageKey"].as_str().or(entry["storageKey"].as_str()).unwrap();
+    if entry["alreadyPresent"] != true {
+        let signed = if entry["fullUpload"].is_object() { &entry["fullUpload"] } else { &entry["upload"] };
+        let url = signed["url"].as_str().unwrap();
+        assert!(url.starts_with(&format!("{}/", server.base)));
+        let mut req = server.client.put(url).bearer_auth(session)
+            .header("content-type", "application/octet-stream");
+        if let Some(headers) = signed["headers"].as_object() {
+            for (name, value) in headers {
+                req = req.header(name.as_str(), value.as_str().unwrap());
+            }
+        }
+        let response = req.body(bytes.to_vec()).send().await.unwrap();
+        assert!(response.status().is_success(), "fixture upload failed: {}", response.status());
+    }
+    let snapshot = assert_ok(server.world_post(world, "uploads/finalize-snapshot", session,
+        json!({"runtimeEpoch":assignment["runtimeEpoch"],"hostToken":assignment["hostToken"],
+            "baseSnapshotId":base,"dataVersion":4325,"minecraftVersion":"1.21.11","files":[],
+            "packs":[{"packId":"non-region","hash":hash,"size":bytes.len(),
+                "storageKey":key,"transferMode":"pack-full","chainDepth":0,"files":[member]}]})).await);
+    snapshot["snapshotId"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn revision_comparison_reads_packed_members_from_real_storage() {
+    let root = Sandbox::new();
+    let server = Server::start(&root).await;
+    let owner = server.login("owner-uuid", "Owner").await;
+    let (world, assignment) = server.create(&owner).await;
+    let first = upload_comparison_fixture(&server, &world, &owner, &assignment,
+        b"fixture-old", "c0b9a244235c3a8ca858d96323f6b438b59a36accc7a4dc3559ac91314968188", None).await;
+    assert_ok(server.world_post(&world, "heartbeat", &owner,
+        heartbeat(&assignment, "fixture.example:25565")).await);
+    let second = upload_comparison_fixture(&server, &world, &owner, &assignment,
+        b"fixture-new-long", "283ddf290c29a574d14b3e894a44458139cadb6a6ae97a252946bba51a60dd48",
+        Some(&first)).await;
+    let compared = assert_ok(server.get(&format!("/worlds/{world}/snapshots/compare/{first}/{second}"), &owner).await);
+    assert_eq!(compared["totals"]["modified"]["files"], 1);
+    assert_eq!(compared["totals"]["modified"]["beforeBytes"], 11);
+    assert_eq!(compared["totals"]["modified"]["afterBytes"], 16);
+    assert_eq!(compared["categories"]["regions"]["modified"]["files"], 1);
+    assert!(!compared.to_string().contains("r.0.0.mca"));
+    let reverse = assert_ok(server.get(&format!("/worlds/{world}/snapshots/compare/{second}/{first}"), &owner).await);
+    assert_eq!(reverse["totals"]["modified"]["beforeBytes"], 16);
+    assert_eq!(reverse["totals"]["modified"]["afterBytes"], 11);
+    let retained = assert_ok(server.get(&format!("/worlds/{world}/snapshots"), &owner).await);
+    assert_eq!(retained.as_array().unwrap().len(), 2);
+}

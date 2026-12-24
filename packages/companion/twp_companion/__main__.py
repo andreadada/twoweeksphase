@@ -5,7 +5,7 @@ import json
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, mobile, model, report, state
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state
 
 
 def print_json(data):
@@ -58,6 +58,13 @@ def build_parser():
     example.add_argument("--output", required=True)
     plan = _cache_parser(sub, "instance-plan", "Inspect verified artifact availability and local approvals")
     plan.add_argument("--approvals", help="Local approval JSON; absent means nothing is approved")
+    instance_dashboard = _cache_parser(sub, "instance-dashboard", "Create a private offline plugin/cache/state dashboard")
+    instance_dashboard.add_argument("--approvals")
+    instance_dashboard.add_argument("--before-manifest")
+    instance_dashboard.add_argument("--state-before")
+    instance_dashboard.add_argument("--state-after")
+    instance_dashboard.add_argument("--mobile-evidence")
+    instance_dashboard.add_argument("--output", required=True)
     add = _cache_parser(sub, "cache-add", "Verify and store an explicitly supplied local artifact")
     add.add_argument("--digest", required=True)
     add.add_argument("--file", required=True)
@@ -156,7 +163,17 @@ def execute(args):
         return 0
     descriptor = instance.load_instance(args.manifest)
     local_cache = cache.Cache(args.cache, args.cache_limit)
-    if command == "cache-add":
+    if command == "instance-dashboard":
+        before = instance.load_instance(args.before_manifest) if args.before_manifest else None
+        old_state = instance.read_json(args.state_before, limit=4 * 1024 * 1024) if args.state_before else None
+        new_state = instance.read_json(args.state_after, limit=4 * 1024 * 1024) if args.state_after else None
+        evidence = instance.read_json(args.mobile_evidence) if args.mobile_evidence else None
+        value = instance_report.assemble(descriptor, local_cache, instance.load_approvals(args.approvals),
+                                         before=before, state_before=old_state, state_after=new_state,
+                                         evidence=evidence)
+        report.write_new(args.output, instance_report.render(value))
+        print("Created private offline instance dashboard.")
+    elif command == "cache-add":
         artifact = descriptor.artifacts().get(instance.digest(args.digest))
         if artifact is None:
             raise model.InvalidData("Digest not declared by this instance.")
