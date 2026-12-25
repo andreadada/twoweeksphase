@@ -2,7 +2,7 @@
 import threading
 import webbrowser
 
-from . import api, bridge, demo, model
+from . import api, bridge, demo, model, remote, paper_desktop
 
 
 def main():
@@ -10,7 +10,7 @@ def main():
     from tkinter import ttk, messagebox
     root = tk.Tk()
     root.title("TwoWeeksPhase Companion — Preview")
-    root.geometry("480x300")
+    root.geometry("560x330")
     root.columnconfigure(0, weight=1)
     frame = ttk.Frame(root, padding=20)
     frame.grid(sticky="nsew")
@@ -57,11 +57,20 @@ def main():
                 server.server_close()
                 server = thread = None
             messagebox.showerror("Companion","Could not open the local dashboard.")
+    def paper():
+        try:
+            client=remote.PaperClient(origin.get(),token.get())
+            token.delete(0,tk.END)
+            paper_desktop.open_manager(root,client)
+        except (ValueError,OSError,model.InvalidData):
+            token.delete(0,tk.END)
+            messagebox.showerror("Companion","A trusted API and authorized session are required.")
     controls = ttk.Frame(frame)
     controls.grid(sticky="w", pady=12)
     ttk.Button(controls,text="Open dashboard",command=lambda:launch(False)).pack(side="left")
     ttk.Button(controls,text="Demo",command=lambda:launch(True)).pack(side="left",padx=6)
     ttk.Button(controls,text="Stop",command=stop).pack(side="left")
+    ttk.Button(controls,text="Paper workspaces",command=paper).pack(side="left",padx=6)
     ttk.Label(frame,textvariable=status,wraplength=420).grid(sticky="w")
     def close():
         stop()
