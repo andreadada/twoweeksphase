@@ -1,4 +1,5 @@
 import unittest
+import threading
 from twp_companion import lan, model, runtime
 from test_revisions import descriptor
 from types import SimpleNamespace
@@ -41,6 +42,49 @@ class LanTests(unittest.TestCase):
         self.assertIn("10.0.0.2:19132:19132/udp",args)
         self.assertIn("10.0.0.2:19132:19132/tcp",args)
         self.assertNotIn("--privileged",args)
+
+
+    def test_opt_in_presence_and_clean_handoff(self):
+        from twp_companion import revisions
+        from test_revisions import policy_raw
+        desc=descriptor()
+        rev=revisions.Revision(desc,revisions.Policy.parse(policy_raw(),desc),None,())
+        for share in (False,True):
+            announced=threading.Event()
+            cleared=threading.Event()
+            requests=[]
+            mid=rev.manifest_id
+            class Client:
+                def head(self,world):return mid
+                def acquire(self,world):return {"runtimeEpoch":2,"hostToken":"fixture"}
+                def path(self,world):return "/paper/test"
+                def _request(self,method,path,*,value):
+                    requests.append((path,value))
+                    if path.endswith("/renew"):return {"phase":"host-starting","runtimeEpoch":2}
+                    if path.endswith("/lan"):
+                        (announced if value["endpoint"] else cleared).set()
+                    return {}
+                def push(self,*args,**kwargs):return {"manifestId":"b"*64,"uploadedBytes":0}
+            class Store:
+                world_id=desc.world_id
+                def get(self,manifest):return rev
+                def capture(self,*args,**kwargs):return {"manifestId":"b"*64}
+            def fake_run(*args,**kwargs):
+                kwargs["on_ready"]()
+                if share:
+                    self.assertTrue(announced.wait(6))
+                kwargs["on_stopping"]()
+                return {}
+            with patch.object(lan,"run",side_effect=fake_run):
+                value=lan.handoff(Client(),Store(),mid,"unused",set(),rev.policy.digest,
+                    SimpleNamespace(validate=lambda:None),lan.LanOptions("192.168.10.2"),
+                    [],None,revision_id="rev-next",review_after_stop=lambda:True,
+                    accepted_eula=True,reviewed_image=True,reviewed_lan=True,share_lan=share)
+            self.assertTrue(value["handoffPublished"])
+            self.assertTrue(value["leaseReleaseConfirmed"])
+            self.assertEqual(announced.is_set(),share)
+            self.assertEqual(cleared.is_set(),share)
+            self.assertEqual(requests[-1][0],"/paper/test/release")
 
 
 if __name__=="__main__":

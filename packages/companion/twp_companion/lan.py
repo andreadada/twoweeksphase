@@ -257,6 +257,10 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
         raise api.ApiFailure("Remote head or next revision identity does not match.")
     if not (accepted_eula and reviewed_image and reviewed_lan):
         raise runtime.RuntimeFailure("Explicit LAN pilot approvals required.")
+    options.validate()
+    lan.validate()
+    if stop is not None and stop.is_set():
+        raise runtime.RuntimeFailure("Session cancelled before acquiring host authority.")
     authority=client.acquire(store.world_id)
     path=client.path(store.world_id)
     lost,finished=threading.Event(),threading.Event()
@@ -276,7 +280,7 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
                     raise api.ApiFailure("Lease no longer current.")
             except Exception:
                 lost.set()
-                return
+                break
             if share_lan is True:
                 visible=playing.is_set() and not (stop and stop.is_set())
                 if visible or announced:

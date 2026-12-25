@@ -255,7 +255,9 @@ pub async fn update_lan(svc:&ServiceContext,ctx:&RequestContext,world:&str,reque
     let repo=svc.repository.clone();
     let realtime=svc.realtime.clone();
     let (w,p)=(world.to_owned(),ctx.player_uuid.clone());
+    let permit=WRITERS.try_acquire().map_err(|_|HttpError::new(429,"paper_busy","Paper storage is busy."))?;
     tokio::spawn(async move{
+        let _permit=permit;
         let wid=w.clone();
         realtime.registry.call(&wid,move|c|Box::pin(async move{
             let now=time::now();
