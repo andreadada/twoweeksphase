@@ -203,3 +203,26 @@ pub struct PaperDiscardResult {
     pub removed_bytes: i64,
     pub usage: PaperUsage,
 }
+
+
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct PaperLanEndpoint {
+    pub address:String,
+    pub java_port:u16,
+    pub bedrock_port:Option<u16>,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct PaperLanUpdate {
+    pub runtime_epoch:i64,
+    pub host_token:String,
+    pub endpoint:Option<PaperLanEndpoint>,
+}
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct PaperLanPresence {
+    pub runtime_epoch:i64,
+    pub endpoint:PaperLanEndpoint,
+    pub expires_ms:i64,
+}

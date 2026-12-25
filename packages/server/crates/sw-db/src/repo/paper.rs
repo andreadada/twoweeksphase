@@ -3,7 +3,7 @@
 //! coordinator holds the validated host authority; no second lease model.
 use rusqlite::params;
 use sha2::{Digest, Sha256};
-use sw_contracts::{PaperUsage, PaperDiscardResult, PaperPlan, PaperRevisionSummary, PaperWorkspace, ValidatedPaperManifest,
+use sw_contracts::{PaperLanEndpoint, PaperLanPresence, PaperUsage, PaperDiscardResult, PaperPlan, PaperRevisionSummary, PaperWorkspace, ValidatedPaperManifest,
     PAPER_CHUNK_BYTES, PAPER_MAX_LOGICAL_BYTES, PAPER_MAX_REVISIONS};
 
 use super::Repository;
@@ -342,6 +342,51 @@ impl Repository {
             let after=usage(c,&w,&p)?;
             Ok(PaperDiscardResult{removed_count:before.object_count-after.object_count,
                 removed_bytes:before.object_bytes-after.object_bytes,usage:after})
+        }).await
+    }
+}
+
+
+impl Repository {
+    pub async fn paper_set_lan(&self,world:&str,player:&str,epoch:i64,endpoint:Option<PaperLanEndpoint>,expires_ms:i64)
+        ->Result<(),DbError>{
+        let (w,p)=(world.to_owned(),player.to_owned());
+        self.db.write(move|c|{
+            member(c,&w,&p)?;
+            match endpoint{
+                Some(e)=>{
+                    c.execute("paper.lan_set",
+                      "INSERT INTO paper_lan_presence(world_id,host_uuid,runtime_epoch,address,java_port,bedrock_port,expires_ms)
+                       VALUES (?,?,?,?,?,?,?) ON CONFLICT(world_id) DO UPDATE SET host_uuid=excluded.host_uuid,
+                       runtime_epoch=excluded.runtime_epoch,address=excluded.address,java_port=excluded.java_port,
+                       bedrock_port=excluded.bedrock_port,expires_ms=excluded.expires_ms",
+                      params![w,p,epoch,e.address,i64::from(e.java_port),e.bedrock_port.map(i64::from),expires_ms])?;
+                }
+                None=>{
+                    c.execute("paper.lan_clear","DELETE FROM paper_lan_presence WHERE world_id=? AND host_uuid=? AND runtime_epoch=?",
+                      params![w,p,epoch])?;
+                }
+            }
+            Ok(())
+        }).await
+    }
+
+    pub async fn paper_lan(&self,world:&str,player:&str,host:Option<String>,epoch:i64,now_ms:i64)
+        ->Result<Option<PaperLanPresence>,DbError>{
+        let (w,p)=(world.to_owned(),player.to_owned());
+        self.db.read(move|c|{
+            member(c,&w,&p)?;
+            let Some(host)=host else{return Ok(None);};
+            // Recheck the announcing host membership in the same read.
+            c.query_one("paper.lan_get",
+                "SELECT l.address,l.java_port,l.bedrock_port,l.expires_ms FROM paper_lan_presence l
+                 JOIN world_memberships m ON m.world_id=l.world_id AND m.player_uuid=l.host_uuid
+                 WHERE l.world_id=? AND l.host_uuid=? AND l.runtime_epoch=? AND l.expires_ms>?
+                 AND m.deleted_at IS NULL",
+                params![w,host,epoch,now_ms],|r|Ok(PaperLanPresence{
+                    runtime_epoch:epoch,endpoint:PaperLanEndpoint{address:r.get(0)?,java_port:r.get(1)?,bedrock_port:r.get(2)?},
+                    expires_ms:r.get(3)?
+                }))
         }).await
     }
 }

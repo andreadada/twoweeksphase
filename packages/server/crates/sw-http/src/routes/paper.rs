@@ -14,6 +14,7 @@ pub fn routes()->Router<Arc<AppState>>{
     Router::new()
         .route("/paper/worlds",get(list).post(create))
         .route("/paper/worlds/{worldId}/head",get(head))
+        .route("/paper/worlds/{worldId}/lan",get(lan_status).post(update_lan))
         .route("/paper/worlds/{worldId}/usage",get(usage))
         .route("/paper/worlds/{worldId}/discard-unreferenced",post(discard))
         .route("/paper/worlds/{worldId}/revisions",get(history))
@@ -135,4 +136,15 @@ async fn usage(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P)->ApiResult<Resp
 async fn discard(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<PaperDiscardRequest>)->ApiResult<Response>{
     let w=param(&p,"worldId")?;
     Ok(reply(&paper::discard(&s.svc(),&ctx,&w,req).await?))
+}
+
+
+async fn lan_status(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P)->ApiResult<Response>{
+    let w=param(&p,"worldId")?;
+    Ok(reply(&paper::lan_status(&s.svc(),&ctx,&w).await?))
+}
+async fn update_lan(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<PaperLanUpdate>)->ApiResult<Response>{
+    let w=param(&p,"worldId")?;
+    paper::update_lan(&s.svc(),&ctx,&w,req).await?;
+    Ok(reply(&serde_json::json!({"ok":true})))
 }

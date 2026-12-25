@@ -220,3 +220,48 @@ pub async fn discard(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:
         })).await
     }).await.map_err(|_|HttpError::new(500,"paper_task_failed","Cleanup task failed."))?
 }
+
+
+const LAN_ANNOUNCEMENT_MS:i64=12_000;
+fn private_lan(endpoint:&PaperLanEndpoint)->bool{
+    let Ok(ip)=endpoint.address.parse::<std::net::Ipv4Addr>() else{return false;};
+    ip.is_private() && endpoint.address==ip.to_string() && endpoint.java_port>=1024 &&
+        endpoint.bedrock_port.is_none_or(|p|p>=1024&&p!=endpoint.java_port)
+}
+
+/// A member can see an opt-in private LAN hint only for the current host
+/// epoch. No public target, credential or proof of actual game readiness.
+pub async fn lan_status(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<serde_json::Value>{
+    require_workspace(svc,ctx,world).await?;
+    let actor=session_actor_of(svc,ctx,world).await?;
+    let repo=svc.repository.clone();
+    let (w,p)=(world.to_owned(),ctx.player_uuid.clone());
+    svc.realtime.registry.call(world,move|c|Box::pin(async move{
+        let now=time::now();
+        let status=c.runtime_status(&actor,now).await?;
+        let host=if status.phase==WorldRuntimePhase::HostStarting{status.host_uuid}else{None};
+        let presence=repo.paper_lan(&w,&p,host,status.runtime_epoch,time::to_millis(now)).await.map_err(map_error)?;
+        Ok(serde_json::json!({"worldId":w,"phase":status.phase,"runtimeEpoch":status.runtime_epoch,
+            "lan":presence,"internetGateway":false}))
+    })).await
+}
+
+pub async fn update_lan(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:PaperLanUpdate)->HttpResult<()>{
+    require_workspace(svc,ctx,world).await?;
+    if request.endpoint.as_ref().is_some_and(|e|!private_lan(e)){
+        return Err(HttpError::new(400,"invalid_paper_lan","Only explicit private IPv4 LAN endpoints are allowed."));
+    }
+    let actor=session_actor_of(svc,ctx,world).await?;
+    let repo=svc.repository.clone();
+    let realtime=svc.realtime.clone();
+    let (w,p)=(world.to_owned(),ctx.player_uuid.clone());
+    tokio::spawn(async move{
+        let wid=w.clone();
+        realtime.registry.call(&wid,move|c|Box::pin(async move{
+            let now=time::now();
+            c.validate_host_authority(&actor,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,now).await?;
+            repo.paper_set_lan(&w,&p,request.runtime_epoch,request.endpoint,
+                time::to_millis(now).saturating_add(LAN_ANNOUNCEMENT_MS)).await.map_err(map_error)
+        })).await
+    }).await.map_err(|_|HttpError::new(500,"paper_task_failed","LAN update failed."))?
+}
