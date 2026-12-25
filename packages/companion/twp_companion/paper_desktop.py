@@ -177,6 +177,13 @@ def open_manager(root, client):
             rev=selected
             task("Preparing verified working copy…",lambda:workspace.prepare(store,rev,local_cache,approvals,target,policy),show)
 
+    def host():
+        if selected is None:
+            status.set("Inspect the published revision and prepare a fresh working copy first.")
+            return
+        from . import host_desktop
+        host_desktop.open_host(win,client,selected)
+
     def clear_selection(*_):
         nonlocal selected
         selected=None
@@ -185,20 +192,20 @@ def open_manager(root, client):
     chooser.bind("<<ComboboxSelected>>",load_history)
     revs.bind("<<ComboboxSelected>>",clear_selection)
     for label,callback in (("Refresh",refresh),("Create workspace",create),("Inspect revision",inspect),
-                           ("Download state",pull),("Prepare instance",stage)):
+                           ("Download state",pull),("Prepare instance",stage),("Host LAN",host)):
         button=ttk.Button(controls,text=label,command=callback)
         button.pack(side="left",padx=3)
         buttons.append(button)
 
     def close():
         nonlocal alive
-        if busy:
+        if busy or any(getattr(w,"operation_active",lambda:False)() for w in win.winfo_children()):
             messagebox.showinfo("Companion","An operation is running. Close after it completes.",parent=win)
             return
         alive=False
         win.destroy()
     win.protocol("WM_DELETE_WINDOW",close)
-    win.operation_active=lambda:busy
+    win.operation_active=lambda:busy or any(getattr(w,"operation_active",lambda:False)() for w in win.winfo_children())
     poll()
     refresh()
     return win
