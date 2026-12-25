@@ -389,6 +389,7 @@ async fn paper_revision_exchange_is_atomic_and_fenced_across_members(){
     assert_eq!(server.world_post(world,"session/enter",&owner,json!({})).await.0,409);
     server.join(world,&owner,&guest).await;
     assert_eq!(server.get(&format!("{path}/head"),&third).await.0,403);
+    assert_eq!(server.get(&format!("{path}/usage"),&third).await.0,403);
     let first=assert_ok(server.post(&format!("{path}/lease"),&owner,json!({})).await);
     assert_eq!(first["action"],"host");
     let old=&first["assignment"];
@@ -406,6 +407,24 @@ async fn paper_revision_exchange_is_atomic_and_fenced_across_members(){
     let one=assert_ok(server.post(&format!("{path}/publish"),&owner,candidate.clone()).await);
     let mid=one["manifestId"].as_str().unwrap();
     assert_eq!(assert_ok(server.get(&format!("{path}/head"),&guest).await)["headManifest"],mid);
+    // An abandoned chunk is accounted for, but no published chunk can
+    // be reclaimed. A stale expected HEAD fails without changing usage.
+    assert_eq!(paper_put(&server,&path,&owner,old,WORLD_HASH,b"world").await,200);
+    let used=assert_ok(server.get(&format!("{path}/usage"),&guest).await);
+    assert_eq!(used["objectBytes"],10);
+    assert_eq!(used["unreferencedBytes"],5);
+    let mut cleanup=authority(old);
+    cleanup["expectedHead"]=json!(null);
+    cleanup["confirmDiscard"]=json!(true);
+    assert_eq!(server.post(&format!("{path}/discard-unreferenced"),&owner,cleanup.clone()).await.0,409);
+    cleanup["expectedHead"]=json!(mid);
+    cleanup["confirmDiscard"]=json!(false);
+    assert_eq!(server.post(&format!("{path}/discard-unreferenced"),&owner,cleanup.clone()).await.0,400);
+    cleanup["confirmDiscard"]=json!(true);
+    let reclaimed=assert_ok(server.post(&format!("{path}/discard-unreferenced"),&owner,cleanup).await);
+    assert_eq!(reclaimed["removedBytes"],5);
+    assert_eq!(reclaimed["usage"]["objectBytes"],5);
+    assert_eq!(reclaimed["usage"]["headManifest"],mid);
     let downloaded=server.client.get(format!("{}{path}/revisions/{mid}/objects/{HELLO_HASH}",server.base))
         .bearer_auth(&guest).send().await.unwrap();
     assert_eq!(downloaded.status(),200);

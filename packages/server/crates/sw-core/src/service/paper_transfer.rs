@@ -193,3 +193,30 @@ pub async fn object(svc:&ServiceContext,ctx:&RequestContext,world:&str,id:&str,d
     }
     svc.repository.paper_object(world,&ctx.player_uuid,id,digest).await.map_err(map_error)
 }
+
+
+pub async fn usage(svc:&ServiceContext,ctx:&RequestContext,world:&str)->HttpResult<PaperUsage>{
+    enabled(svc)?;
+    svc.repository.paper_usage(world,&ctx.player_uuid).await.map_err(map_error)
+}
+
+pub async fn discard(svc:&ServiceContext,ctx:&RequestContext,world:&str,request:PaperDiscardRequest)
+    ->HttpResult<PaperDiscardResult>{
+    require_workspace(svc,ctx,world).await?;
+    if !request.confirm_discard || request.expected_head.as_ref().is_some_and(|id|!paper_manifest::digest(id)){
+        return Err(HttpError::new(400,"paper_discard_review_required","Explicit review and a valid expected head are required."));
+    }
+    let actor=session_actor_of(svc,ctx,world).await?;
+    let repo=svc.repository.clone();
+    let realtime=svc.realtime.clone();
+    let (w,p)=(world.to_owned(),ctx.player_uuid.clone());
+    let permit=WRITERS.try_acquire().map_err(|_|HttpError::new(429,"paper_busy","Paper storage is busy."))?;
+    tokio::spawn(async move{
+        let _permit=permit;
+        let wid=w.clone();
+        realtime.registry.call(&wid,move|c|Box::pin(async move{
+            c.validate_host_authority(&actor,Some(request.runtime_epoch),Some(&request.host_token),TRANSFER_PHASES,time::now()).await?;
+            repo.paper_discard_unreferenced(&w,&p,request.expected_head).await.map_err(map_error)
+        })).await
+    }).await.map_err(|_|HttpError::new(500,"paper_task_failed","Cleanup task failed."))?
+}

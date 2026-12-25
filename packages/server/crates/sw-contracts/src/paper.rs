@@ -171,3 +171,35 @@ pub struct PaperStateEntry {
     pub path: String,
     pub kind: String,
 }
+
+
+/// Logical accounting of private, per-world SQLite pilot objects. Neither
+/// physical database size nor the operator's object-store usage is implied.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperUsage {
+    pub head_manifest: Option<String>,
+    pub object_count: i64,
+    pub object_bytes: i64,
+    pub unreferenced_count: i64,
+    pub unreferenced_bytes: i64,
+    pub object_limit_bytes: i64,
+    pub revision_count: i64,
+    pub revision_limit: i64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaperDiscardRequest {
+    pub runtime_epoch: i64,
+    pub host_token: String,
+    /// Mandatory explicit expected head, including null for an empty workspace.
+    pub expected_head: Option<String>,
+    pub confirm_discard: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperDiscardResult {
+    pub removed_count: i64,
+    pub removed_bytes: i64,
+    pub usage: PaperUsage,
+}

@@ -3,7 +3,7 @@
 //! coordinator holds the validated host authority; no second lease model.
 use rusqlite::params;
 use sha2::{Digest, Sha256};
-use sw_contracts::{PaperPlan, PaperRevisionSummary, PaperWorkspace, ValidatedPaperManifest,
+use sw_contracts::{PaperUsage, PaperDiscardResult, PaperPlan, PaperRevisionSummary, PaperWorkspace, ValidatedPaperManifest,
     PAPER_CHUNK_BYTES, PAPER_MAX_LOGICAL_BYTES, PAPER_MAX_REVISIONS};
 
 use super::Repository;
@@ -300,4 +300,48 @@ fn summary(c: &Conn<'_>, world: &str, id: &str) -> Result<Option<PaperRevisionSu
     c.query_one("paper.summary",
         "SELECT manifest_id,parent_manifest,revision_id,created_at,file_count,logical_bytes
          FROM paper_revisions WHERE world_id = ? AND manifest_id = ?",params![world,id],summary_row)
+}
+
+
+fn usage(c:&Conn<'_>,world:&str,player:&str)->Result<PaperUsage,DbError>{
+    let head_manifest=member(c,world,player)?;
+    let (object_count,object_bytes)=c.query_one("paper.usage",
+      "SELECT COUNT(*),COALESCE(SUM(size),0) FROM paper_objects WHERE world_id=?",
+      params![world],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?.unwrap_or((0,0));
+    let (unreferenced_count,unreferenced_bytes)=c.query_one("paper.unreferenced",
+      "SELECT COUNT(*),COALESCE(SUM(o.size),0) FROM paper_objects o WHERE o.world_id=?
+       AND NOT EXISTS(SELECT 1 FROM paper_revision_objects r WHERE r.world_id=o.world_id AND r.digest=o.digest)",
+      params![world],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?.unwrap_or((0,0));
+    let revision_count=c.query_one("paper.revision_count",
+      "SELECT COUNT(*) FROM paper_revisions WHERE world_id=?",params![world],|r|r.get::<_,i64>(0))?.unwrap_or(0);
+    Ok(PaperUsage{head_manifest,object_count,object_bytes,unreferenced_count,unreferenced_bytes,
+        object_limit_bytes:PAPER_MAX_LOGICAL_BYTES,revision_count,revision_limit:PAPER_MAX_REVISIONS})
+}
+
+impl Repository {
+    pub async fn paper_usage(&self,world:&str,player:&str)->Result<PaperUsage,DbError>{
+        let (w,p)=(world.to_owned(),player.to_owned());
+        self.db.read(move|c|usage(c,&w,&p)).await
+    }
+
+    /// The caller holds the authoritative coordinator lock. Only unpublished
+    /// chunks are eligible; an in-progress verification that loses a chunk
+    /// fails closed on the final reference check. No retained revision is
+    /// deleted and HEAD cannot move.
+    pub async fn paper_discard_unreferenced(&self,world:&str,player:&str,expected:Option<String>)
+        ->Result<PaperDiscardResult,DbError>{
+        let (w,p)=(world.to_owned(),player.to_owned());
+        self.db.write(move|c|{
+            let before=usage(c,&w,&p)?;
+            if before.head_manifest!=expected{return Err(reject(PaperReject::Stale));}
+            c.execute("paper.discard_unreferenced",
+                "DELETE FROM paper_objects WHERE world_id=? AND NOT EXISTS
+                  (SELECT 1 FROM paper_revision_objects r
+                   WHERE r.world_id=paper_objects.world_id AND r.digest=paper_objects.digest)",
+                params![w])?;
+            let after=usage(c,&w,&p)?;
+            Ok(PaperDiscardResult{removed_count:before.object_count-after.object_count,
+                removed_bytes:before.object_bytes-after.object_bytes,usage:after})
+        }).await
+    }
 }

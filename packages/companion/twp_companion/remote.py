@@ -67,6 +67,27 @@ class PaperClient(api.Client):
     def history(self, world):
         return self._request("GET", self.path(world) + "/revisions")
 
+    def usage(self, world):
+        return self._request("GET",self.path(world)+"/usage")
+
+    def discard_unreferenced(self, world, expected_head, *, confirmed=False):
+        if confirmed is not True:
+            raise model.InvalidData("Explicit abandonment of unpublished remote chunks is required.")
+        if expected_head is not None:
+            expected_head=instance.digest(expected_head)
+        if self.head(world)!=expected_head:
+            raise api.ApiFailure("Remote head changed; review usage again.")
+        authority=self.acquire(world)
+        path=self.path(world)
+        try:
+            return self._request("POST",path+"/discard-unreferenced",
+                value=dict(authority,expectedHead=expected_head,confirmDiscard=True))
+        finally:
+            try:
+                self._request("POST",path+"/release",value=authority)
+            except api.ApiFailure:
+                pass
+
     def acquire(self, world):
         value = self._request("POST", self.path(world) + "/lease", value={})
         if value.get("action") != "host":

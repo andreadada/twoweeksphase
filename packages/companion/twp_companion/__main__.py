@@ -153,6 +153,12 @@ def build_parser():
     smoke.add_argument("--shutdown-seconds", type=int, default=60)
     smoke.add_argument("--accept-minecraft-eula", action="store_true")
     smoke.add_argument("--confirm-reviewed-image", action="store_true")
+    usage_paper = _api_parser(sub, "paper-usage", "Inspect bounded remote storage usage")
+    _world(usage_paper)
+    discard = _api_parser(sub, "paper-discard-unreferenced", "Discard abandoned remote uploads only")
+    _world(discard)
+    discard.add_argument("--expected-head",required=True)
+    discard.add_argument("--confirm-discard",action="store_true")
     _api_parser(sub, "paper-worlds", "List experimental Paper workspaces")
     create = _api_parser(sub, "paper-create", "Create a separate Paper workspace")
     create.add_argument("--name", required=True)
@@ -262,7 +268,7 @@ def execute_revision(args):
 
 def execute(args):
     command = args.command
-    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull", "paper-recover-status"}:
+    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull", "paper-recover-status", "paper-usage", "paper-discard-unreferenced"}:
         client = _client(args.api, remote.PaperClient)
         if command == "paper-worlds":
             print_json(client.paper_worlds())
@@ -270,6 +276,10 @@ def execute(args):
             print_json(client.create(args.name))
         elif command == "paper-history":
             print_json(client.history(args.world))
+        elif command == "paper-usage":
+            print_json(client.usage(args.world))
+        elif command == "paper-discard-unreferenced":
+            print_json(client.discard_unreferenced(args.world,None if args.expected_head=="none" else args.expected_head,confirmed=args.confirm_discard))
         else:
             store = revisions.Store(args.store, args.world, args.store_limit)
             if command == "paper-recover-status":

@@ -14,6 +14,8 @@ pub fn routes()->Router<Arc<AppState>>{
     Router::new()
         .route("/paper/worlds",get(list).post(create))
         .route("/paper/worlds/{worldId}/head",get(head))
+        .route("/paper/worlds/{worldId}/usage",get(usage))
+        .route("/paper/worlds/{worldId}/discard-unreferenced",post(discard))
         .route("/paper/worlds/{worldId}/revisions",get(history))
         .route("/paper/worlds/{worldId}/revisions/{manifestId}",get(manifest))
         .route("/paper/worlds/{worldId}/revisions/{manifestId}/objects/{digest}",get(object))
@@ -123,4 +125,14 @@ async fn upload(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,req:Request)->A
     let bytes=to_bytes(req.into_body(),PAPER_CHUNK_BYTES).await.map_err(|_|HttpError::new(413,"paper_object_too_large","Paper object exceeds the pilot chunk limit."))?;
     let created=paper::put(&svc,&ctx,&w,auth,&digest,bytes.to_vec()).await?;
     Ok(reply(&serde_json::json!({"sha256":digest,"stored":created})))
+}
+
+
+async fn usage(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P)->ApiResult<Response>{
+    let w=param(&p,"worldId")?;
+    Ok(reply(&paper::usage(&s.svc(),&ctx,&w).await?))
+}
+async fn discard(State(s):State<Arc<AppState>>,Auth(ctx):Auth,p:P,Json(req):Json<PaperDiscardRequest>)->ApiResult<Response>{
+    let w=param(&p,"worldId")?;
+    Ok(reply(&paper::discard(&s.svc(),&ctx,&w,req).await?))
 }
