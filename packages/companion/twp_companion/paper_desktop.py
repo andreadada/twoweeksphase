@@ -2,7 +2,7 @@
 import json
 import queue
 import threading
-from . import api, cache, instance, model, revisions, workspace
+from . import api, artifact_fetch, cache, instance, model, revisions, workspace
 
 
 def open_manager(root, client):
@@ -177,6 +177,63 @@ def open_manager(root, client):
             rev=selected
             task("Preparing verified working copy…",lambda:workspace.prepare(store,rev,local_cache,approvals,target,policy),show)
 
+    def compare():
+        wid=world_id()
+        i=revs.current()
+        if not wid or not 0<=i<len(revision_rows):
+            status.set("Select a published revision.")
+            return
+        row=revision_rows[i]
+        parent=row["parentManifest"]
+        if not parent:
+            status.set("The initial revision has no parent to compare.")
+            return
+        task("Comparing selected revision and its parent…",
+             lambda:workspace.compare(workspace.plan(client,wid,parent),
+                                      workspace.plan(client,wid,row["manifestId"])),show)
+
+    def usage():
+        wid=world_id()
+        if wid:
+            task("Reading private storage usage…",lambda:client.usage(wid),show)
+
+    def initial():
+        wid=world_id()
+        if not wid:
+            return
+        descriptor=filedialog.askopenfilename(parent=win,title="Select reviewed initial instance descriptor JSON")
+        if not descriptor:
+            return
+        policy_file=filedialog.askopenfilename(parent=win,title="Select reviewed portable state policy JSON")
+        if not policy_file:
+            return
+        policy=simpledialog.askstring("Policy review","Enter the independently reviewed policy SHA-256 digest.",parent=win)
+        if not policy:
+            return
+        store=filedialog.askdirectory(parent=win,title="Select empty private per-world store")
+        if not store:
+            return
+        working=filedialog.askdirectory(parent=win,title="Select stopped disposable Paper instance")
+        if working and messagebox.askyesno("Publish initial revision","Confirm that the server is stopped and all selected state is reviewed and approved for transfer. Publish to the selected empty test workspace?",parent=win):
+            task("Capturing and publishing initial revision…",
+                 lambda:workspace.import_initial(client,wid,store,working,descriptor,policy_file,policy,confirmed=True),show)
+
+    def fetch_artifacts():
+        if selected is None:
+            status.set("Inspect the revision and its pinned artifacts first.")
+            return
+        local_cache=filedialog.askdirectory(parent=win,title="Select private artifact cache")
+        if not local_cache:
+            return
+        approvals=filedialog.askopenfilename(parent=win,title="Select reviewed artifact approvals JSON")
+        if not approvals:
+            return
+        sources=filedialog.askopenfilename(parent=win,title="Select exact reviewed HTTPS sources JSON")
+        if sources and messagebox.askyesno("Fetch artifacts","Download only explicitly approved pinned artifacts? No executable will be launched.",parent=win):
+            desc=selected.descriptor
+            task("Downloading approved artifacts…",lambda:artifact_fetch.fetch(desc,cache.Cache(local_cache),
+                 instance.load_approvals(approvals),instance.read_json(sources),confirmed=True),show)
+
     def host():
         if selected is None:
             status.set("Inspect the published revision and prepare a fresh working copy first.")
@@ -191,10 +248,11 @@ def open_manager(root, client):
 
     chooser.bind("<<ComboboxSelected>>",load_history)
     revs.bind("<<ComboboxSelected>>",clear_selection)
-    for label,callback in (("Refresh",refresh),("Create workspace",create),("Inspect revision",inspect),
-                           ("Download state",pull),("Prepare instance",stage),("Host LAN",host)):
+    for index,(label,callback) in enumerate((("Refresh",refresh),("Create workspace",create),("Inspect revision",inspect),
+                           ("Download state",pull),("Prepare instance",stage),("Host LAN",host),
+                           ("Initial import",initial),("Fetch JARs",fetch_artifacts),("Compare parent",compare),("Storage",usage))):
         button=ttk.Button(controls,text=label,command=callback)
-        button.pack(side="left",padx=3)
+        button.grid(row=index//5,column=index%5,sticky="w",padx=3,pady=3)
         buttons.append(button)
 
     def close():

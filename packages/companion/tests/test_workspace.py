@@ -36,5 +36,23 @@ class WorkspaceTests(unittest.TestCase):
             self.assertFalse(result["automaticPublish"])
 
 
+    def test_comparison_counts_and_reuse(self):
+        from twp_companion import revisions
+        from test_revisions import descriptor,policy_raw
+        desc=descriptor()
+        policy=revisions.Policy.parse(policy_raw(),desc)
+        old_file=revisions.File("world/level.dat",5,"a"*64,("a"*64,))
+        new_file=revisions.File("world/level.dat",5,"b"*64,("b"*64,))
+        plugin=revisions.File("plugins/Core/config.yml",4,"c"*64,("c"*64,))
+        before=revisions.Revision(desc,policy,None,(old_file,plugin))
+        after=revisions.Revision(desc,policy,None,(new_file,plugin))
+        result=workspace.compare(before,after)
+        self.assertEqual(result["changes"]["modified"]["files"],1)
+        self.assertEqual(result["changes"]["unchanged"]["files"],1)
+        self.assertEqual(result["reusableObjectBytes"],4)
+        self.assertEqual(result["newObjectBytes"],5)
+        self.assertEqual(result["categories"]["world"]["modified"],1)
+
+
 if __name__=="__main__":
     unittest.main()

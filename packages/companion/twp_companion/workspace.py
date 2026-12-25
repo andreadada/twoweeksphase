@@ -84,3 +84,52 @@ def prepare(store_path, rev, cache_path, approvals_path, target, approved_policy
     store = revisions.Store(Path(store_path), rev.descriptor.world_id)
     return store.stage(rev.manifest_id, cache.Cache(cache_path), instance.load_approvals(approvals_path),
                        instance.digest(approved_policy), Path(target))
+
+
+def compare(before,after):
+    """Metadata diff only; no raw world/player/config contents are returned."""
+    if before.descriptor.world_id!=after.descriptor.world_id:
+        raise model.InvalidData("Cannot compare revisions across worlds.")
+    old={f.path:f for f in before.files}
+    new={f.path:f for f in after.files}
+    counts={k:{"files":0,"beforeBytes":0,"afterBytes":0} for k in ("added","removed","modified","unchanged")}
+    categories={}
+    for path in sorted(old.keys()|new.keys()):
+        a,b=old.get(path),new.get(path)
+        key="added" if a is None else "removed" if b is None else "unchanged" if a==b else "modified"
+        root=path.split("/",1)[0]
+        category="world" if root in revisions.WORLD_ROOTS else "plugins" if root=="plugins" else "configuration"
+        bucket=categories.setdefault(category,{k:0 for k in counts})
+        bucket[key]+=1
+        counts[key]["files"]+=1
+        counts[key]["beforeBytes"]+=a.size if a else 0
+        counts[key]["afterBytes"]+=b.size if b else 0
+    known=before.objects()
+    incoming=after.objects()
+    return {"before":before.manifest_id,"after":after.manifest_id,"changes":counts,
+            "categories":categories,"reusableObjectBytes":sum(n for d,n in incoming.items() if known.get(d)==n),
+            "newObjectBytes":sum(n for d,n in incoming.items() if known.get(d)!=n),
+            "policyChanged":before.policy.digest!=after.policy.digest,
+            "descriptorChanges":instance.compare_instances(before.descriptor,after.descriptor)}
+
+
+def import_initial(client,world,store_path,working,descriptor_path,policy_path,approved_policy,*,confirmed=False):
+    """Create the initial remote revision from a reviewed stopped instance."""
+    if confirmed is not True:
+        raise model.InvalidData("Explicit initial state transfer approval required.")
+    world=model.identifier(world)
+    descriptor=instance.load_instance(descriptor_path)
+    if descriptor.world_id!=world or descriptor.parent_id is not None:
+        raise model.InvalidData("Initial descriptor must match the empty workspace.")
+    policy=revisions.Policy.parse(instance.read_json(policy_path),descriptor)
+    if policy.digest!=instance.digest(approved_policy):
+        raise model.InvalidData("Reviewed policy digest mismatch.")
+    if client.head(world) is not None:
+        raise api.ApiFailure("Workspace already has a published revision.")
+    store=revisions.Store(Path(store_path),world)
+    if store.head() is not None:
+        raise revisions.RevisionFailure("Initial import requires an unpublished local store.")
+    captured=store.capture(Path(working),descriptor,policy,None,reviewed_offline=True)
+    mid=captured["manifestId"]
+    result=client.push(store,mid,approved_policy=policy.digest,confirmed=True)
+    return dict(result,localHeadChanged=False)
