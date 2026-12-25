@@ -15,6 +15,7 @@ use crate::pool::Db;
 pub mod coordinator;
 pub mod membership;
 pub mod pack_directory;
+pub mod paper;
 pub mod records;
 pub mod session;
 pub mod snapshot;

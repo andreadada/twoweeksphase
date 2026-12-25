@@ -42,11 +42,13 @@ async fn enter(
     JsonBody(req): JsonBody<EnterSessionRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::enter_session(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
 async fn runtime_status(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::runtime_status(&s.svc(), &ctx, &w, time::now()).await?))
 }
 
@@ -57,6 +59,7 @@ async fn observe(
     JsonBody(req): JsonBody<ObserveWaitingRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::observe_waiting(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -67,6 +70,7 @@ async fn cancel(
     JsonBody(req): JsonBody<CancelWaitingRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::cancel_waiting(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -77,6 +81,7 @@ async fn heartbeat(
     JsonBody(req): JsonBody<HeartbeatRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::heartbeat_host(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -87,6 +92,7 @@ async fn host_gamerules(
     JsonBody(req): JsonBody<HostGameRulesReportRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&worlds::report_host_game_rules(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -97,6 +103,7 @@ async fn startup_progress(
     JsonBody(req): JsonBody<HostStartupProgressRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::set_host_startup_progress(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -107,6 +114,7 @@ async fn presence(
     JsonBody(req): JsonBody<PresenceHeartbeatRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::set_player_presence(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -117,6 +125,7 @@ async fn begin_finalization(
     JsonBody(req): JsonBody<BeginFinalizationRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::begin_finalization(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -127,6 +136,7 @@ async fn complete_finalization(
     JsonBody(req): JsonBody<CompleteFinalizationRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::complete_finalization(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -137,6 +147,7 @@ async fn abandon_finalization(
     _body: JsonBody<serde_json::Value>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&session::abandon_finalization(&s.svc(), &ctx, &w, time::now()).await?))
 }
 
@@ -147,6 +158,7 @@ async fn release_host(
     JsonBody(req): JsonBody<ReleaseHostRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let result = session::release_host(&s.svc(), &ctx, &w, &req, time::now()).await?;
     Ok(ok_json(&serde_json::json!({
         "worldId": result.world_id,

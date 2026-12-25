@@ -602,7 +602,7 @@ fn validate_game_rules(raw: Option<&serde_json::Value>) -> HttpResult<BTreeMap<W
 
 const MAX_WORLD_NAME_LENGTH: usize = 128;
 
-fn require_valid_world_name(raw: Option<&serde_json::Value>) -> HttpResult<String> {
+pub(super) fn require_valid_world_name(raw: Option<&serde_json::Value>) -> HttpResult<String> {
     let name = raw.and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let len = name.chars().count();
     if len < 3 {

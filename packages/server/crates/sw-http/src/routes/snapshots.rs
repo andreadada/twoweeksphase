@@ -13,7 +13,7 @@ use futures::TryStreamExt;
 use sw_contracts::*;
 use sw_core::service::signer::{BLOB_STAMP_HEADER, HOST_TOKEN_HEADER, RUNTIME_EPOCH_HEADER};
 use sw_core::service::sync_plan::{RelayDownloadInput, RelayUploadInput};
-use sw_core::service::{snapshots, sync_plan};
+use sw_core::service::{revision_compare, snapshots, sync_plan};
 use sw_core::{time, HttpError};
 
 use super::{decode_storage_key, param};
@@ -26,6 +26,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/worlds/{worldId}/snapshots/latest-manifest", get(latest_manifest))
         .route("/worlds/{worldId}/snapshots", get(list_snapshots))
+        .route("/worlds/{worldId}/snapshots/compare/{beforeId}/{afterId}", get(compare_snapshots))
         .route("/worlds/{worldId}/snapshots/delete", post(delete_snapshots))
         .route("/worlds/{worldId}/snapshots/{snapshotId}/restore", post(restore_snapshot))
         .route("/worlds/{worldId}/snapshots/{snapshotId}", delete(delete_snapshot))
@@ -41,16 +42,30 @@ type P = Path<HashMap<String, String>>;
 
 async fn latest_manifest(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&snapshots::latest_manifest(&s.svc(), &ctx, &w).await?))
 }
 
 async fn list_snapshots(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&snapshots::list_snapshots(&s.svc(), &ctx, &w).await?))
+}
+
+async fn compare_snapshots(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
+    let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
+    let before = param(&p, "beforeId")?;
+    let after = param(&p, "afterId")?;
+    let comparison = revision_compare::compare_snapshots(&s.svc(), &ctx, &w, &before, &after).await?;
+    let mut response = ok_json(&comparison);
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    Ok(response)
 }
 
 async fn restore_snapshot(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let sid = param(&p, "snapshotId")?;
     Ok(ok_json(&snapshots::restore_snapshot(&s.svc(), &ctx, &w, &sid, time::now()).await?))
 }
@@ -62,6 +77,7 @@ async fn delete_snapshots(
     JsonBody(req): JsonBody<DeleteSnapshotsRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let ids: Vec<String> = req
         .snapshot_ids
         .as_ref()
@@ -73,6 +89,7 @@ async fn delete_snapshots(
 
 async fn delete_snapshot(State(s): State<Arc<AppState>>, Auth(ctx): Auth, p: P) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let sid = param(&p, "snapshotId")?;
     Ok(ok_json(&snapshots::delete_snapshot(&s.svc(), &ctx, &w, &sid).await?))
 }
@@ -84,6 +101,7 @@ async fn prepare_uploads(
     JsonBody(req): JsonBody<UploadPlanRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&sync_plan::prepare_uploads(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -94,6 +112,7 @@ async fn finalize_snapshot(
     JsonBody(req): JsonBody<FinalizeSnapshotRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&snapshots::finalize_snapshot(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -129,6 +148,7 @@ async fn download_plan_legacy(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let req = parse_download_plan_headers(&headers)?;
     Ok(ok_json(&sync_plan::download_plan(&s.svc(), &ctx, &w, &req).await?))
 }
@@ -140,6 +160,7 @@ async fn download_plan(
     JsonBody(req): JsonBody<UploadPlanRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&sync_plan::download_plan(&s.svc(), &ctx, &w, &req).await?))
 }
 
@@ -150,6 +171,7 @@ async fn blob_session(
     JsonBody(req): JsonBody<CreateBlobSessionRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&sync_plan::create_blob_upload_session(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -160,6 +182,7 @@ async fn blob_commit(
     JsonBody(req): JsonBody<CommitBlobSessionRequest>,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     Ok(ok_json(&sync_plan::commit_blob_upload_session(&s.svc(), &ctx, &w, &req, time::now()).await?))
 }
 
@@ -174,6 +197,7 @@ async fn upload_blob(
     req: Request,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let key = decode_storage_key(&param(&p, "storageKey")?)?;
     let headers = req.headers().clone();
     let content_length = header_str(&headers, "content-length").and_then(|v| v.parse::<i64>().ok());
@@ -197,6 +221,7 @@ async fn download_blob(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let w = param(&p, "worldId")?;
+    sw_core::service::paper_transfer::require_integrated(&s.svc(), &ctx, &w).await?;
     let key = decode_storage_key(&param(&p, "storageKey")?)?;
     let input = RelayDownloadInput {
         range: header_str(&headers, "range"),

@@ -26,6 +26,7 @@ impl Repository {
                     "SELECT w.id FROM worlds w
                      JOIN world_memberships wm ON wm.world_id = w.id
                      WHERE wm.player_uuid = ? AND wm.deleted_at IS NULL AND w.deleted_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM paper_workspaces pw WHERE pw.world_id = w.id)
                      ORDER BY w.name ASC",
                     params![p],
                     |r| r.get::<_, String>(0),
@@ -441,6 +442,19 @@ impl Repository {
         motd: Option<String>,
         custom_icon_storage_key: Option<String>,
     ) -> Result<WorldDetails, DbError> {
+        self.create_world_kind(actor, name, slug, storage, motd, custom_icon_storage_key, false).await
+    }
+
+    pub async fn create_paper_world(
+        &self, actor: &Actor, name: &str, slug: &str, storage: WorldStorageBinding,
+    ) -> Result<WorldDetails, DbError> {
+        self.create_world_kind(actor, name, slug, storage, None, None, true).await
+    }
+
+    async fn create_world_kind(
+        &self, actor: &Actor, name: &str, slug: &str, storage: WorldStorageBinding,
+        motd: Option<String>, custom_icon_storage_key: Option<String>, paper: bool,
+    ) -> Result<WorldDetails, DbError> {
         let id = new_id("world");
         let now = time::now_iso();
         let unique_slug = format!("{slug}-{}", &id[id.len().saturating_sub(8)..]);
@@ -450,6 +464,13 @@ impl Repository {
         let id2 = id.clone();
         self.db
             .write(move |c| {
+                if paper {
+                    let count = c.query_one("paper.workspace_quota",
+                        "SELECT COUNT(*) FROM paper_workspaces", [], |r| r.get::<_, i64>(0))?.unwrap_or(0);
+                    if count >= sw_contracts::PAPER_MAX_WORKSPACES {
+                        return Err(super::paper::reject(super::paper::PaperReject::Capacity));
+                    }
+                }
                 c.execute(
                     "worlds.insert",
                     "INSERT INTO worlds (id, slug, name, motd, custom_icon_storage_key, owner_uuid, storage_provider, storage_account_id, created_at, deleted_at)
@@ -466,6 +487,10 @@ impl Repository {
                         now
                     ],
                 )?;
+                if paper {
+                    c.execute("paper.create_workspace",
+                        "INSERT INTO paper_workspaces (world_id,head_manifest) VALUES (?,NULL)", params![id2])?;
+                }
                 c.execute(
                     "world_memberships.insert_owner",
                     "INSERT INTO world_memberships (world_id, player_uuid, player_name, role, joined_at, deleted_at)
@@ -777,6 +802,8 @@ fn tear_down_world(
         params![deleted_at, world_id],
     )?;
     c.execute("invite_codes.delete_world", "DELETE FROM invite_codes WHERE world_id = ?", params![world_id])?;
+    // The pilot stores bytes in SQLite; delete the private state atomically.
+    c.execute("paper.delete_workspace", "DELETE FROM paper_workspaces WHERE world_id = ?", params![world_id])?;
     // The mirror is only ever read for live worlds; leaving the row used to
     // leak the final host/roster names forever.
     c.execute(

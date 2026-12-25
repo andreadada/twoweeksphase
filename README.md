@@ -20,3 +20,11 @@ Production bootstrap now instantiates the filesystem provider directly (or an ex
 
 - [Development candidate packaging for closed testing](docs/BETA-CANDIDATE.md)
 - [Standalone two-player acceptance](SETUP.md) and [release status](TODO.md)
+
+## Experimental roadmap
+
+- [Desktop Companion, mobile Bedrock cross-play, Paper plugins and revision dashboard](docs/COMPANION-ROADMAP.md) — proposed, not released.
+- [Community and closed Discord beta plan](docs/COMMUNITY.md) — no public invite yet.
+
+- [Companion local preview and demo](docs/COMPANION-PREVIEW.md) — experimental read-only dashboard, artifact cache and reports.
+- [Mobile acceptance](docs/MOBILE-ACCEPTANCE.md) and [Paper state integration boundary](docs/PAPER-STATE-PROTOCOL.md).

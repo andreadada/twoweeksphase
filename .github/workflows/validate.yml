@@ -28,6 +28,7 @@ jobs:
         run: |
           cargo check --locked -p swcore -p swctl --no-default-features
           cargo test --locked -p sw-core --lib storage::fs
+          cargo test --locked -p sw-core --lib service::revision_compare
           cargo test --locked -p sw-http --test local_storage_boundary
           cargo test --locked -p sw-http --test host_fencing_http
       - name: Validate explicitly opted-in legacy test harness
@@ -41,6 +42,12 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts/operations -v
+      - name: Companion offline, loopback and artifact regression tests
+        run: PYTHONPATH=packages/companion python3 -m unittest discover -s packages/companion/tests -v
+      - name: Check Companion browser code
+        run: |
+          node --check packages/companion/twp_companion/assets/app.js
+          node --test packages/companion/tests/browser.test.cjs
       - run: sh -n deploy/coolify/local-storage-lock.sh && sh -n deploy/coolify/local-start-locked.sh
       - run: bash -n scripts/operations/local-docker-smoke.sh
   standalone-docker:

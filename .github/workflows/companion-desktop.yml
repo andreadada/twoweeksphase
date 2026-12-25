@@ -1,0 +1,34 @@
+name: Companion desktop preview
+on:
+  pull_request:
+    paths:
+      - 'packages/companion/**'
+      - '.github/workflows/companion-desktop.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip wheel --no-deps --wheel-dir dist packages/companion
+      - run: python -m pip install --no-index --find-links dist twoweeksphase-companion-preview
+      - run: twp-companion --help
+      - run: python -c "from twp_companion.bridge import ASSETS; assert (ASSETS / 'index.html').is_file(); import twp_companion.desktop"
+      - name: Verify offline installer and record package digest
+        run: python -c "import hashlib,pathlib,subprocess,sys,shutil; p=next(pathlib.Path('dist').glob('*.whl')); h=hashlib.sha256(p.read_bytes()).hexdigest(); (pathlib.Path('dist')/'SHA256SUMS.txt').write_text(h+'  '+p.name+'\n',encoding='utf-8'); shutil.copy('packages/companion/install_preview.py','dist/install_preview.py'); subprocess.run([sys.executable,'dist/install_preview.py','--wheel',str(p),'--sha256',h,'--target','companion-test-install'],check=True)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-preview-${{ matrix.os }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
