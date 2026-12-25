@@ -392,6 +392,11 @@ async fn paper_revision_exchange_is_atomic_and_fenced_across_members(){
     let first=assert_ok(server.post(&format!("{path}/lease"),&owner,json!({})).await);
     assert_eq!(first["action"],"host");
     let old=&first["assignment"];
+    assert_eq!(server.post(&format!("{path}/lease"),&owner,json!({})).await.0,409);
+    let renewed=assert_ok(server.post(&format!("{path}/renew"),&owner,authority(old)).await);
+    assert_eq!(renewed["phase"],"host-starting");
+    assert_eq!(renewed["runtimeEpoch"],old["runtimeEpoch"]);
+    assert_denied(server.post(&format!("{path}/renew"),&third,authority(old)).await);
     let candidate=paper_candidate(world,old,"rev-one",None,None,false);
     let plan=assert_ok(server.post(&format!("{path}/plan"),&owner,candidate.clone()).await);
     assert_eq!(plan["missing"].as_array().unwrap().len(),1);
@@ -411,6 +416,7 @@ async fn paper_revision_exchange_is_atomic_and_fenced_across_members(){
     let new=&second["assignment"];
     assert!(new["runtimeEpoch"].as_i64().unwrap()>old["runtimeEpoch"].as_i64().unwrap());
     assert_denied(server.post(&format!("{path}/publish"),&owner,candidate).await);
+    assert_denied(server.post(&format!("{path}/renew"),&owner,authority(old)).await);
     assert_ne!(paper_put(&server,&path,&owner,old,WORLD_HASH,b"world").await,200);
     let next=paper_candidate(world,new,"rev-two",Some(mid),Some("rev-one"),true);
     let plan=assert_ok(server.post(&format!("{path}/plan"),&guest,next.clone()).await);

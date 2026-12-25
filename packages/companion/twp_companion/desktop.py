@@ -73,6 +73,9 @@ def main():
     ttk.Button(controls,text="Paper workspaces",command=paper).pack(side="left",padx=6)
     ttk.Label(frame,textvariable=status,wraplength=420).grid(sticky="w")
     def close():
+        if any(getattr(w,"operation_active",lambda:False)() for w in root.winfo_children()):
+            messagebox.showinfo("Companion","A Paper operation is running. Close it after completion.")
+            return
         stop()
         root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)

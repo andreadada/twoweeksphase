@@ -6,7 +6,7 @@ import os
 import sys
 import warnings
 
-from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote, artifact_fetch, lan
+from . import api, bridge, cache, demo, instance, instance_report, mobile, model, report, state, revisions, exchange, runtime, remote, artifact_fetch, lan, workspace
 
 
 def print_json(data):
@@ -163,6 +163,9 @@ def build_parser():
     _manifest_id(push)
     _policy_digest(push)
     push.add_argument("--confirm-reviewed-transfer", action="store_true")
+    recovery = _revision_parser(sub, "paper-recover-status", "Check whether an interrupted candidate was committed")
+    recovery.add_argument("--api", required=True)
+    _manifest_id(recovery)
     pull = _revision_parser(sub, "paper-pull", "Import a published revision without changing local HEAD")
     pull.add_argument("--api", required=True)
     pull.add_argument("--manifest-id")
@@ -259,7 +262,7 @@ def execute_revision(args):
 
 def execute(args):
     command = args.command
-    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull"}:
+    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull", "paper-recover-status"}:
         client = _client(args.api, remote.PaperClient)
         if command == "paper-worlds":
             print_json(client.paper_worlds())
@@ -269,7 +272,9 @@ def execute(args):
             print_json(client.history(args.world))
         else:
             store = revisions.Store(args.store, args.world, args.store_limit)
-            if command == "paper-push":
+            if command == "paper-recover-status":
+                print_json(workspace.recover_status(client, store, args.manifest_id))
+            elif command == "paper-push":
                 print_json(client.push(store, args.manifest_id, approved_policy=args.approved_policy,
                                        confirmed=args.confirm_reviewed_transfer))
             else:

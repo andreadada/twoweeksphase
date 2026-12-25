@@ -198,6 +198,7 @@ def open_manager(root, client):
         alive=False
         win.destroy()
     win.protocol("WM_DELETE_WINDOW",close)
+    win.operation_active=lambda:busy
     poll()
     refresh()
     return win
