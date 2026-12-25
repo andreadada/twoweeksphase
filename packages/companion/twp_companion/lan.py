@@ -152,7 +152,7 @@ def command(stage, name, options, java_major, opts, crossplay):
 
 def run(store, mid, stage, approvals, approved_policy, options, lan, players_raw, geyser_raw,
         *, accepted_eula=False, reviewed_image=False, reviewed_lan=False,
-        lost=None, stop=None, backend=None, on_ready=None):
+        lost=None, stop=None, backend=None, on_ready=None, on_stopping=None):
     if not (accepted_eula is True and reviewed_image is True and reviewed_lan is True):
         raise runtime.RuntimeFailure("Explicit local LAN, EULA, image and identity review are required.")
     options.validate()
@@ -204,6 +204,8 @@ def run(store, mid, stage, approvals, approved_policy, options, lan, players_raw
         check_lease()
         if process.poll() is not None:
             raise runtime.RuntimeFailure("Paper ended before the requested clean stop.")
+        if on_stopping is not None:
+            on_stopping()
         receipt["phase"]="stopping"
         record()
         process.stdin.write(b"stop\n")
@@ -220,6 +222,8 @@ def run(store, mid, stage, approvals, approved_policy, options, lan, players_raw
     except subprocess.TimeoutExpired:
         raise runtime.RuntimeFailure("Paper shutdown timed out; manual recovery required.") from None
     finally:
+        if on_stopping is not None:
+            on_stopping()
         if not clean:
             receipt["phase"]="recovery-required"
             receipt["cleanStop"]=False
@@ -244,7 +248,7 @@ def run(store, mid, stage, approvals, approved_policy, options, lan, players_raw
 
 def handoff(client, store, mid, stage, approvals, approved_policy, options, lan, players, geyser,
             *, revision_id, review_after_stop, accepted_eula=False, reviewed_image=False,
-            reviewed_lan=False, backend=None, stop=None, on_ready=None):
+            reviewed_lan=False, backend=None, stop=None, on_ready=None, share_lan=False):
     # Use one existing server-issued authority from before launch until the
     # candidate is committed; do not acquire a second lease at publication.
     rev=store.get(mid)
@@ -256,7 +260,15 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
     authority=client.acquire(store.world_id)
     path=client.path(store.world_id)
     lost,finished=threading.Event(),threading.Event()
+    playing=threading.Event()
+    endpoint={"address":private_address(lan.address),"javaPort":lan.java_port,
+              "bedrockPort":lan.bedrock_port if rev.descriptor.crossplay.enabled else None}
+    def ready():
+        playing.set()
+        if on_ready is not None:
+            on_ready()
     def renew():
+        announced=False
         while not finished.is_set():
             try:
                 result=client._request("POST",path+"/renew",value=authority)
@@ -265,8 +277,22 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
             except Exception:
                 lost.set()
                 return
+            if share_lan is True:
+                visible=playing.is_set() and not (stop and stop.is_set())
+                if visible or announced:
+                    try:
+                        client._request("POST",path+"/lan",value=dict(authority,endpoint=endpoint if visible else None))
+                        announced=visible
+                    except api.ApiFailure:
+                        # Short server TTL expires an interrupted announcement.
+                        pass
             if finished.wait(3):
-                return
+                break
+        if announced:
+            try:
+                client._request("POST",path+"/lan",value=dict(authority,endpoint=None))
+            except api.ApiFailure:
+                pass
     worker=threading.Thread(target=renew,daemon=True)
     worker.start()
     success=False
@@ -277,7 +303,7 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
             raise api.ApiFailure("Remote head changed before launch.")
         run(store,mid,stage,approvals,approved_policy,options,lan,players,geyser,
             accepted_eula=accepted_eula,reviewed_image=reviewed_image,reviewed_lan=reviewed_lan,
-            lost=lost,stop=stop,backend=backend,on_ready=on_ready)
+            lost=lost,stop=stop,backend=backend,on_ready=ready,on_stopping=playing.clear)
         if lost.is_set() or review_after_stop() is not True:
             raise runtime.RuntimeFailure("Stopped state retained locally; no publication was authorized.")
         raw=rev.descriptor.as_dict()
@@ -291,6 +317,7 @@ def handoff(client, store, mid, stage, approvals, approved_policy, options, lan,
                            confirmed=True,authority=authority)
         success=True
     finally:
+        playing.clear()
         finished.set()
         worker.join(timeout=8)
         if success and not lost.is_set() and not worker.is_alive():

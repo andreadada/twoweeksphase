@@ -192,6 +192,25 @@ def open_manager(root, client):
              lambda:workspace.compare(workspace.plan(client,wid,parent),
                                       workspace.plan(client,wid,row["manifestId"])),show)
 
+    def join():
+        wid=world_id()
+        if not wid:
+            return
+        def display(result):
+            show(result)
+            if result["lan"] is None:
+                status.set("No current private LAN announcement. Refresh manually; Internet play is not supported.")
+                return
+            endpoint=result["lan"]["endpoint"]
+            java=endpoint["address"]+":"+str(endpoint["javaPort"])
+            bedrock=endpoint["bedrockPort"]
+            message="Same private LAN only. Use Minecraft's multiplayer server entry with Java address: "+java
+            if bedrock is not None:
+                message+=". Bedrock address: "+endpoint["address"]+", port "+str(bedrock)+". Bridge compatibility and account access are not verified."
+            message+=". Confirm the address with your host. This hint expires; it is not a public route."
+            status.set(message)
+        task("Checking current host LAN announcement…",lambda:workspace.lan_status(client,wid),display)
+
     def usage():
         wid=world_id()
         if wid:
@@ -250,7 +269,7 @@ def open_manager(root, client):
     revs.bind("<<ComboboxSelected>>",clear_selection)
     for index,(label,callback) in enumerate((("Refresh",refresh),("Create workspace",create),("Inspect revision",inspect),
                            ("Download state",pull),("Prepare instance",stage),("Host LAN",host),
-                           ("Initial import",initial),("Fetch JARs",fetch_artifacts),("Compare parent",compare),("Storage",usage))):
+                           ("Initial import",initial),("Fetch JARs",fetch_artifacts),("Compare parent",compare),("Storage",usage),("Join LAN",join))):
         button=ttk.Button(controls,text=label,command=callback)
         button.grid(row=index//5,column=index%5,sticky="w",padx=3,pady=3)
         buttons.append(button)

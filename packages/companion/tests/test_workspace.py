@@ -54,5 +54,21 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["categories"]["world"]["modified"],1)
 
 
+    def test_lan_hint_rejects_stale_epoch_and_public_gateway(self):
+        row={"worldId":"world-1","phase":"host-starting","runtimeEpoch":3,"internetGateway":False,
+             "lan":{"runtimeEpoch":3,"expiresMs":2000000000000,
+                    "endpoint":{"address":"192.168.10.2","javaPort":25565,"bedrockPort":19132}}}
+        client=SimpleNamespace(lan_status=lambda world:row)
+        self.assertEqual(workspace.lan_status(client,"world-1")["lan"]["endpoint"]["javaPort"],25565)
+        row["lan"]["runtimeEpoch"]=2
+        with self.assertRaises(model.InvalidData):
+            workspace.lan_status(client,"world-1")
+        row["lan"]=None
+        self.assertIsNone(workspace.lan_status(client,"world-1")["lan"])
+        row["internetGateway"]=True
+        with self.assertRaises(model.InvalidData):
+            workspace.lan_status(client,"world-1")
+
+
 if __name__=="__main__":
     unittest.main()

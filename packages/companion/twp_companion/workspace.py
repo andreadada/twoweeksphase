@@ -133,3 +133,33 @@ def import_initial(client,world,store_path,working,descriptor_path,policy_path,a
     mid=captured["manifestId"]
     result=client.push(store,mid,approved_policy=policy.digest,confirmed=True)
     return dict(result,localHeadChanged=False)
+
+
+def lan_status(client,world):
+    from . import lan
+    world=model.identifier(world)
+    row=model.obj(client.lan_status(world))
+    if row.get("worldId")!=world or row.get("internetGateway") is not False:
+        raise model.InvalidData("Invalid private LAN status.")
+    epoch=model.integer(row.get("runtimeEpoch"),2**63-1)
+    phase=row.get("phase")
+    if phase not in {"idle","host-starting","host-live","host-finalizing","handoff-waiting"}:
+        raise model.InvalidData("Invalid host phase.")
+    presence=row.get("lan")
+    result={"worldId":world,"runtimeEpoch":epoch,"phase":phase,"lan":None,"internetGateway":False}
+    if presence is None:
+        return result
+    presence=model.obj(presence)
+    if phase!="host-starting" or presence.get("runtimeEpoch")!=epoch:
+        raise model.InvalidData("LAN hint is not bound to current host.")
+    endpoint=model.obj(presence.get("endpoint"))
+    address=lan.private_address(endpoint.get("address"))
+    java=model.integer(endpoint.get("javaPort"),65535)
+    bedrock=endpoint.get("bedrockPort")
+    if bedrock is not None:
+        bedrock=model.integer(bedrock,65535)
+    if java<1024 or bedrock is not None and (bedrock<1024 or bedrock==java):
+        raise model.InvalidData("Invalid LAN port.")
+    result["lan"]={"endpoint":{"address":address,"javaPort":java,"bedrockPort":bedrock},
+                   "runtimeEpoch":epoch,"expiresMs":model.integer(presence.get("expiresMs"),2**63-1)}
+    return result

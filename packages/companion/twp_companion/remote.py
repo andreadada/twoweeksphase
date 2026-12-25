@@ -67,6 +67,9 @@ class PaperClient(api.Client):
     def history(self, world):
         return self._request("GET", self.path(world) + "/revisions")
 
+    def lan_status(self, world):
+        return self._request("GET",self.path(world)+"/lan")
+
     def usage(self, world):
         return self._request("GET",self.path(world)+"/usage")
 

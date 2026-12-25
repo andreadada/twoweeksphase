@@ -153,6 +153,8 @@ def build_parser():
     smoke.add_argument("--shutdown-seconds", type=int, default=60)
     smoke.add_argument("--accept-minecraft-eula", action="store_true")
     smoke.add_argument("--confirm-reviewed-image", action="store_true")
+    lan_status = _api_parser(sub, "paper-lan-status", "Read current private LAN join hint")
+    _world(lan_status)
     usage_paper = _api_parser(sub, "paper-usage", "Inspect bounded remote storage usage")
     _world(usage_paper)
     discard = _api_parser(sub, "paper-discard-unreferenced", "Discard abandoned remote uploads only")
@@ -195,6 +197,7 @@ def build_parser():
     play.add_argument("--accept-minecraft-eula", action="store_true")
     play.add_argument("--confirm-reviewed-image", action="store_true")
     play.add_argument("--confirm-reviewed-private-lan", action="store_true")
+    play.add_argument("--share-lan-with-members",action="store_true")
     evidence = sub.add_parser("mobile-template", help="Create a not-run acceptance matrix for actual pinned client versions")
     evidence.add_argument("--commit", required=True)
     evidence.add_argument("--runtime", required=True)
@@ -268,7 +271,7 @@ def execute_revision(args):
 
 def execute(args):
     command = args.command
-    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull", "paper-recover-status", "paper-usage", "paper-discard-unreferenced"}:
+    if command in {"paper-worlds", "paper-create", "paper-history", "paper-push", "paper-pull", "paper-recover-status", "paper-usage", "paper-discard-unreferenced", "paper-lan-status"}:
         client = _client(args.api, remote.PaperClient)
         if command == "paper-worlds":
             print_json(client.paper_worlds())
@@ -276,6 +279,8 @@ def execute(args):
             print_json(client.create(args.name))
         elif command == "paper-history":
             print_json(client.history(args.world))
+        elif command == "paper-lan-status":
+            print_json(workspace.lan_status(client,args.world))
         elif command == "paper-usage":
             print_json(client.usage(args.world))
         elif command == "paper-discard-unreferenced":
@@ -303,7 +308,7 @@ def execute(args):
             revision_id=args.next_revision_id,
             review_after_stop=lambda: input("Stopped. Review all selected state locally. Type PUBLISH to confirm: ") == "PUBLISH",
             accepted_eula=args.accept_minecraft_eula,reviewed_image=args.confirm_reviewed_image,
-            reviewed_lan=args.confirm_reviewed_private_lan,
+            reviewed_lan=args.confirm_reviewed_private_lan,share_lan=args.share_lan_with_members,
             on_ready=lambda: print("Paper readiness observed. Private LAN session active for the selected duration.",flush=True))
         print_json(result)
         return 0

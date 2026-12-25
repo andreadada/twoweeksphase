@@ -24,6 +24,7 @@ class HostRequest:
     address: str
     policy: str
     minutes: int
+    share_lan: bool = False
 
     def execute(self, client, rev, *, stop, ready, review, confirmed=False, backend=None):
         if confirmed is not True:
@@ -58,7 +59,7 @@ class HostRequest:
             self.policy,options,network,players,bridge,
             revision_id="rev-"+uuid.uuid4().hex,
             review_after_stop=review,accepted_eula=True,reviewed_image=True,
-            reviewed_lan=True,backend=backend,stop=stop,on_ready=ready)
+            reviewed_lan=True,backend=backend,stop=stop,on_ready=ready,share_lan=self.share_lan)
 
 
 class ReviewGate:
@@ -123,8 +124,12 @@ def open_host(parent, client, rev):
     check=ttk.Checkbutton(win,variable=consent,text="I reviewed the image, policy, verified identities and LAN, and accept the Minecraft EULA.")
     check.grid(row=9,column=0,columnspan=3,sticky="w",padx=8,pady=8)
     controls.append(check)
+    share=tk.BooleanVar(value=False)
+    announce=ttk.Checkbutton(win,variable=share,text="Share private LAN address with authorized workspace members while playing.")
+    announce.grid(row=10,column=0,columnspan=3,sticky="w",padx=8)
+    controls.append(announce)
     status=tk.StringVar(value="Private LAN only. No public game gateway or automatic join.")
-    ttk.Label(win,textvariable=status,wraplength=730).grid(row=10,column=0,columnspan=3,sticky="w",padx=8,pady=12)
+    ttk.Label(win,textvariable=status,wraplength=730).grid(row=11,column=0,columnspan=3,sticky="w",padx=8,pady=12)
     events=queue.Queue()
     stop=threading.Event()
     active=False
@@ -147,7 +152,7 @@ def open_host(parent, client, rev):
                 raise ValueError()
             request=HostRequest(Path(values["store"]),Path(values["stage"]),Path(values["approvals"]),
                 Path(values["whitelist"]),Path(values["geyser"]) if values["geyser"] else None,
-                values["image"],values["address"],instance.digest(values["policy"]),int(values["minutes"]))
+                values["image"],values["address"],instance.digest(values["policy"]),int(values["minutes"]),share.get())
         except (ValueError,model.InvalidData):
             status.set("Complete all required fields with reviewed local inputs.")
             return
@@ -213,7 +218,7 @@ def open_host(parent, client, rev):
         status.set("Stop requested; waiting for an orderly shutdown.")
 
     actions=ttk.Frame(win)
-    actions.grid(row=11,column=0,columnspan=3,sticky="w",padx=8)
+    actions.grid(row=12,column=0,columnspan=3,sticky="w",padx=8)
     launch=ttk.Button(actions,text="Host LAN",command=start)
     halt=ttk.Button(actions,text="Stop session",command=stop_session,state="disabled")
     approve=ttk.Button(actions,text="Publish reviewed save",command=lambda:answer(True),state="disabled")
